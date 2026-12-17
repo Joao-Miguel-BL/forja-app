@@ -1,5 +1,7 @@
+import { DEFAULT_EXERCISES, DEFAULT_EXERCISE_MAP, getExerciseMeta } from './exercises.js';
 import {
   DEFAULT_TARGETS,
+  MUSCLE_LABELS,
   MUSCLE_MAP,
   SYNERGY_MAP,
   WEEKDAYS,
@@ -11,17 +13,167 @@ import {
 
 const SPLIT_CODES = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
 
-function makeSplit(code, name, muscles, weekdays = [], customId = null) {
+const CURATED_POOL_BY_MUSCLE = {
+  peito: ['supino_reto', 'supino_inclinado_halter', 'peck_deck', 'crossover_alto'],
+  costas: ['puxada_frontal', 'remada_curvada', 'remada_baixa', 'pulldown'],
+  ombros: ['desenvolvimento_halter', 'elevacao_lateral', 'face_pull', 'crucifixo_inverso'],
+  trapezio: ['encolhimento_halter', 'remada_alta', 'encolhimento_barra'],
+  biceps: ['rosca_direta', 'rosca_martelo', 'rosca_scott', 'rosca_inclinada'],
+  triceps: ['triceps_barra_v', 'triceps_testa', 'triceps_corda', 'triceps_frances'],
+  antebraco: ['rosca_punho_barra', 'rosca_inversa_barra', 'farmer_walk'],
+  quadriceps: ['agachamento_livre', 'leg_press_45', 'cadeira_extensora', 'afundo_bulgaro'],
+  posterior: ['stiff', 'mesa_flexora', 'cadeira_flexora', 'flexora_em_pe'],
+  gluteos: ['elevacao_pelvica', 'bulgaro_gluteo', 'cadeira_abdutora', 'gluteo_polia'],
+  panturrilha: ['panturrilha_pe', 'panturrilha_sentado', 'panturrilha_leg'],
+  abdomen: ['abdominal_supra', 'abdominal_infra', 'prancha_isometrica', 'abdominal_polia']
+};
+
+export function makePlannedExercise(
+  exerciseId,
+  sets = 3,
+  repRange = '8-12',
+  uidPrefix = 'plan',
+  idx = 0,
+  allExercises = DEFAULT_EXERCISES
+) {
+  const ref =
+    allExercises.find((e) => e.id === exerciseId) ||
+    DEFAULT_EXERCISE_MAP[exerciseId] ||
+    DEFAULT_EXERCISES[0];
+  const meta = getExerciseMeta(ref, allExercises);
   return {
-    id: customId || `split_${code.toLowerCase()}_${Math.random().toString(36).slice(2, 6)}`,
+    uid: `${uidPrefix}_${ref.id}_${idx}`,
+    exerciseId: ref.id,
+    name: ref.name,
+    muscle: meta.muscle,
+    primarios: meta.primarios,
+    secundarios: meta.secundarios,
+    tipo: meta.tipo,
+    sets: Math.min(10, Math.max(1, Number(sets) || 3)),
+    repRange: typeof repRange === 'string' ? repRange.trim() : '8-12'
+  };
+}
+
+export function normalizePlannedExercise(item, idx = 0, splitId = 'split', allExercises = DEFAULT_EXERCISES) {
+  const ref =
+    allExercises.find((e) => e.id === item?.exerciseId) ||
+    DEFAULT_EXERCISE_MAP[item?.exerciseId];
+  const baseObj = ref
+    ? { ...ref, ...item, name: item?.name || ref.name }
+    : item;
+  const meta = getExerciseMeta(baseObj, allExercises);
+
+  return {
+    uid: item?.uid || `plan_${splitId}_${item?.exerciseId || 'ex'}_${idx}`,
+    exerciseId: item?.exerciseId || ref?.id || `custom_${idx}`,
+    name: item?.name || ref?.name || 'Exercício',
+    muscle: meta.muscle,
+    primarios: meta.primarios,
+    secundarios: meta.secundarios,
+    tipo: meta.tipo,
+    sets: Math.min(10, Math.max(1, Number(item?.sets) || 3)),
+    repRange: typeof item?.repRange === 'string' ? item.repRange.trim() : '8-12'
+  };
+}
+
+export function calculateSplitMuscleSummary(exercises = [], allExercises = DEFAULT_EXERCISES) {
+  const muscleMap = new Map();
+  let totalPhysicalSets = 0;
+
+  (exercises || []).forEach((ex) => {
+    const sets = Math.min(10, Math.max(1, Number(ex?.sets) || 3));
+    totalPhysicalSets += sets;
+    const meta = getExerciseMeta(ex, allExercises);
+
+    meta.primarios.forEach((mId) => {
+      const current = muscleMap.get(mId) || {
+        id: mId,
+        name: MUSCLE_LABELS[mId] || mId,
+        sets: 0,
+        composto: 0,
+        isolado: 0
+      };
+      current.sets += sets;
+      if (meta.tipo === 'composto') {
+        current.composto += sets;
+      } else {
+        current.isolado += sets;
+      }
+      muscleMap.set(mId, current);
+    });
+  });
+
+  const musclesList = [...muscleMap.values()];
+  return {
+    musclesList,
+    muscleMap,
+    totalPhysicalSets,
+    totalExercises: (exercises || []).length,
+    primaryMuscleIds: musclesList.map((m) => m.id)
+  };
+}
+
+export function generateSuggestedExercisesForMuscles(
+  muscles = [],
+  splitId = 'split',
+  goal = 'massa',
+  allExercises = DEFAULT_EXERCISES
+) {
+  const defaultReps = goal === 'emagrecer' ? '12-15' : goal === 'saude' ? '10-12' : '8-12';
+  const accumulated = {};
+  const addedExerciseIds = new Set();
+  const planned = [];
+
+  (muscles || []).forEach((m) => {
+    const mId = normalizeMuscleId(typeof m === 'string' ? m : m?.id);
+    if (!mId) return;
+    const targetSets = Math.min(20, Math.max(3, Number(typeof m === 'object' ? m.target : 10) || 10));
+    const pool = CURATED_POOL_BY_MUSCLE[mId] || [];
+
+    for (let i = 0; i < pool.length; i += 1) {
+      if ((accumulated[mId] || 0) >= targetSets) break;
+      const exId = pool[i];
+      if (addedExerciseIds.has(exId)) continue;
+
+      const remaining = targetSets - (accumulated[mId] || 0);
+      const setsForEx = remaining >= 7 ? 4 : remaining >= 3 ? 3 : Math.max(3, remaining);
+      const exItem = makePlannedExercise(exId, setsForEx, defaultReps, `plan_${splitId}`, planned.length, allExercises);
+      planned.push(exItem);
+      addedExerciseIds.add(exId);
+
+      exItem.primarios.forEach((pId) => {
+        accumulated[pId] = (accumulated[pId] || 0) + setsForEx;
+      });
+    }
+  });
+
+  return planned;
+}
+
+function makeSplit(code, name, exercisesOrMuscles = [], weekdays = [], customId = null, allExercises = DEFAULT_EXERCISES) {
+  const id = customId || `split_${code.toLowerCase()}_${Math.random().toString(36).slice(2, 6)}`;
+  const isExerciseList =
+    Array.isArray(exercisesOrMuscles) &&
+    exercisesOrMuscles.length > 0 &&
+    typeof exercisesOrMuscles[0] === 'object' &&
+    'exerciseId' in exercisesOrMuscles[0];
+
+  let exercises = [];
+  if (isExerciseList) {
+    exercises = exercisesOrMuscles.map((item, idx) => normalizePlannedExercise(item, idx, id, allExercises));
+  } else if (Array.isArray(exercisesOrMuscles) && exercisesOrMuscles.length > 0) {
+    exercises = generateSuggestedExercisesForMuscles(exercisesOrMuscles, id, 'massa', allExercises);
+  }
+
+  const summary = calculateSplitMuscleSummary(exercises, allExercises);
+
+  return {
+    id,
     code,
     name,
     weekdays,
-    muscles: muscles.map((m) =>
-      typeof m === 'string'
-        ? { id: m, target: DEFAULT_TARGETS[m] || 12 }
-        : { id: m.id, target: m.target ?? DEFAULT_TARGETS[m.id] ?? 12 }
-    )
+    exercises,
+    muscles: summary.musclesList.map((m) => ({ id: m.id, target: m.sets }))
   };
 }
 
@@ -33,8 +185,8 @@ export function relabelSplits(splits) {
 }
 
 // Preserva IDs da v1 para que contas antigas mantenham compatibilidade total
-export function createLegacyV1Routine(legacyTargets = {}) {
-  const t = (id, fallback) => Number(legacyTargets[id]) || fallback;
+export function createLegacyV1Routine(_legacyTargets = {}) {
+  const pe = (id, sets, reps = '8-12') => ({ exerciseId: id, sets, repRange: reps });
   return {
     scheduleMode: 'cycle',
     splits: [
@@ -42,8 +194,11 @@ export function createLegacyV1Routine(legacyTargets = {}) {
         'A',
         'Peito & Ombros',
         [
-          { id: 'peito', target: t('peito', 16) },
-          { id: 'ombros', target: t('ombro', t('ombros', 12)) }
+          pe('supino_reto', 4, '8-10'),
+          pe('supino_inclinado_halter', 3, '8-12'),
+          pe('peck_deck', 3, '12-15'),
+          pe('desenvolvimento_halter', 3, '8-12'),
+          pe('elevacao_lateral', 4, '12-15')
         ],
         ['seg'],
         'peito_ombro'
@@ -52,8 +207,11 @@ export function createLegacyV1Routine(legacyTargets = {}) {
         'B',
         'Costas & Trapézio',
         [
-          { id: 'costas', target: t('costas', 16) },
-          { id: 'trapezio', target: t('trapezio', 12) }
+          pe('puxada_frontal', 4, '8-12'),
+          pe('remada_curvada', 4, '8-10'),
+          pe('remada_baixa', 3, '10-12'),
+          pe('pulldown', 3, '12-15'),
+          pe('encolhimento_halter', 4, '12-15')
         ],
         ['ter'],
         'costas_trapezio'
@@ -62,8 +220,12 @@ export function createLegacyV1Routine(legacyTargets = {}) {
         'C',
         'Bíceps & Tríceps',
         [
-          { id: 'biceps', target: t('biceps', 12) },
-          { id: 'triceps', target: t('triceps', 12) }
+          pe('rosca_direta', 4, '8-12'),
+          pe('rosca_martelo', 3, '10-12'),
+          pe('rosca_scott', 3, '10-12'),
+          pe('triceps_barra_v', 4, '10-12'),
+          pe('triceps_testa', 3, '8-12'),
+          pe('triceps_corda', 3, '12-15')
         ],
         ['qui'],
         'biceps_triceps'
@@ -72,10 +234,11 @@ export function createLegacyV1Routine(legacyTargets = {}) {
         'D',
         'Perna Completo',
         [
-          { id: 'quadriceps', target: t('quadriceps', Math.round(t('perna', 16) * 0.5)) },
-          { id: 'posterior', target: t('posterior', 8) },
-          { id: 'gluteos', target: t('gluteos', 8) },
-          { id: 'panturrilha', target: t('panturrilha', 8) }
+          pe('agachamento_livre', 4, '8-10'),
+          pe('leg_press_45', 3, '10-12'),
+          pe('cadeira_extensora', 3, '12-15'),
+          pe('mesa_flexora', 4, '10-12'),
+          pe('panturrilha_pe', 4, '12-15')
         ],
         ['sex'],
         'perna'
@@ -84,34 +247,53 @@ export function createLegacyV1Routine(legacyTargets = {}) {
   };
 }
 
-export function normalizeRoutine(routine, legacyTargets = {}) {
+export function normalizeRoutine(routine, legacyTargets = {}, allExercises = DEFAULT_EXERCISES) {
   if (!routine || !Array.isArray(routine.splits) || routine.splits.length === 0) {
     return createLegacyV1Routine(legacyTargets);
   }
   return {
     scheduleMode: routine.scheduleMode === 'weekdays' ? 'weekdays' : 'cycle',
     splits: relabelSplits(
-      routine.splits.map((s) => ({
-        id: s.id || `split_${Math.random().toString(36).slice(2, 8)}`,
-        code: s.code || 'A',
-        name: s.name || 'Treino',
-        weekdays: Array.isArray(s.weekdays) ? s.weekdays : [],
-        muscles: Array.isArray(s.muscles)
-          ? s.muscles.map((m) => {
-              const id = normalizeMuscleId(m.id);
-              return {
-                id,
-                target: Number(m.target) || DEFAULT_TARGETS[id] || 12
-              };
-            })
-          : []
-      }))
+      routine.splits.map((s) => {
+        const splitId = s.id || `split_${Math.random().toString(36).slice(2, 8)}`;
+        const hasPlannedExercises = Array.isArray(s.exercises);
+
+        let exercises;
+        if (hasPlannedExercises) {
+          exercises = s.exercises.map((item, idx) =>
+            normalizePlannedExercise(item, idx, splitId, allExercises)
+          );
+        } else {
+          // Migração automática v2 -> v2.1 mantendo os dias e preenchendo sugestões coerentes
+          const legacyMuscles = Array.isArray(s.muscles)
+            ? s.muscles.map((m) => {
+                const id = normalizeMuscleId(m.id);
+                return {
+                  id,
+                  target: Number(m.target) || DEFAULT_TARGETS[id] || 10
+                };
+              })
+            : [];
+          exercises = generateSuggestedExercisesForMuscles(legacyMuscles, splitId, 'massa', allExercises);
+        }
+
+        const summary = calculateSplitMuscleSummary(exercises, allExercises);
+
+        return {
+          id: splitId,
+          code: s.code || 'A',
+          name: s.name || 'Treino',
+          weekdays: Array.isArray(s.weekdays) ? s.weekdays : [],
+          exercises,
+          muscles: summary.musclesList.map((m) => ({ id: m.id, target: m.sets }))
+        };
+      })
     )
   };
 }
 
 // ============================================================================
-// MODELOS RÁPIDOS DE 1 TOQUE
+// MODELOS RÁPIDOS DE 1 TOQUE (COM EXERCÍCIOS REAIS PRÉ-MONTADOS)
 // ============================================================================
 export const ROUTINE_TEMPLATE_OPTIONS = [
   { id: 'AB', label: 'AB' },
@@ -122,7 +304,12 @@ export const ROUTINE_TEMPLATE_OPTIONS = [
   { id: 'ZERO', label: 'Do Zero' }
 ];
 
-export function buildTemplateRoutine(templateId, scheduleMode = 'cycle') {
+const px = (exerciseId, sets = 3, repRange = '8-12') => ({ exerciseId, sets, repRange });
+
+export function buildTemplateRoutine(templateId, scheduleMode = 'cycle', goal = 'massa') {
+  const rep = (base) => (goal === 'emagrecer' ? '12-15' : goal === 'saude' ? '10-12' : base);
+  const setAdj = (s) => (goal === 'massa' ? s : Math.max(2, s - 1));
+
   switch (templateId) {
     case 'AB':
       return {
@@ -132,11 +319,14 @@ export function buildTemplateRoutine(templateId, scheduleMode = 'cycle') {
             'A',
             'Superior Completo',
             [
-              { id: 'peito', target: 10 },
-              { id: 'costas', target: 10 },
-              { id: 'ombros', target: 8 },
-              { id: 'biceps', target: 6 },
-              { id: 'triceps', target: 6 }
+              px('supino_reto', setAdj(4), rep('8-10')),
+              px('puxada_frontal', setAdj(4), rep('8-12')),
+              px('supino_inclinado_halter', 3, rep('10-12')),
+              px('remada_baixa', 3, rep('10-12')),
+              px('desenvolvimento_halter', 3, rep('8-12')),
+              px('elevacao_lateral', 3, '12-15'),
+              px('rosca_direta', 3, '10-12'),
+              px('triceps_corda', 3, '10-12')
             ],
             ['seg', 'qui']
           ),
@@ -144,11 +334,13 @@ export function buildTemplateRoutine(templateId, scheduleMode = 'cycle') {
             'B',
             'Inferior & Core',
             [
-              { id: 'quadriceps', target: 12 },
-              { id: 'posterior', target: 10 },
-              { id: 'gluteos', target: 8 },
-              { id: 'panturrilha', target: 8 },
-              { id: 'abdomen', target: 8 }
+              px('agachamento_livre', setAdj(4), rep('8-10')),
+              px('leg_press_45', 3, '10-12'),
+              px('stiff', setAdj(4), rep('8-12')),
+              px('cadeira_extensora', 3, '12-15'),
+              px('mesa_flexora', 3, '10-12'),
+              px('panturrilha_pe', 4, '12-15'),
+              px('abdominal_infra', 3, '12-15')
             ],
             ['ter', 'sex']
           )
@@ -162,9 +354,13 @@ export function buildTemplateRoutine(templateId, scheduleMode = 'cycle') {
             'A',
             'Push (Peito, Ombros e Tríceps)',
             [
-              { id: 'peito', target: 14 },
-              { id: 'ombros', target: 10 },
-              { id: 'triceps', target: 10 }
+              px('supino_reto', setAdj(4), rep('6-10')),
+              px('supino_inclinado_halter', setAdj(4), rep('8-12')),
+              px('peck_deck', 3, '12-15'),
+              px('desenvolvimento_halter', 3, rep('8-12')),
+              px('elevacao_lateral', 4, '12-15'),
+              px('triceps_testa', 3, '8-12'),
+              px('triceps_corda', 3, '10-15')
             ],
             ['seg', 'qui']
           ),
@@ -172,10 +368,13 @@ export function buildTemplateRoutine(templateId, scheduleMode = 'cycle') {
             'B',
             'Pull (Costas, Trapézio e Bíceps)',
             [
-              { id: 'costas', target: 14 },
-              { id: 'trapezio', target: 8 },
-              { id: 'biceps', target: 10 },
-              { id: 'antebraco', target: 6 }
+              px('puxada_frontal', setAdj(4), rep('8-12')),
+              px('remada_curvada', setAdj(4), rep('8-10')),
+              px('remada_baixa', 3, '10-12'),
+              px('face_pull', 3, '12-15'),
+              px('encolhimento_halter', 3, '12-15'),
+              px('rosca_direta', 3, '8-12'),
+              px('rosca_martelo', 3, '10-12')
             ],
             ['ter', 'sex']
           ),
@@ -183,11 +382,13 @@ export function buildTemplateRoutine(templateId, scheduleMode = 'cycle') {
             'C',
             'Pernas & Abdômen',
             [
-              { id: 'quadriceps', target: 12 },
-              { id: 'posterior', target: 10 },
-              { id: 'gluteos', target: 8 },
-              { id: 'panturrilha', target: 8 },
-              { id: 'abdomen', target: 8 }
+              px('agachamento_livre', setAdj(4), rep('8-10')),
+              px('leg_press_45', 3, '10-12'),
+              px('cadeira_extensora', 3, '12-15'),
+              px('stiff', 3, '8-12'),
+              px('mesa_flexora', 3, '10-12'),
+              px('panturrilha_pe', 4, '12-15'),
+              px('abdominal_polia', 3, '12-15')
             ],
             ['qua', 'sab']
           )
@@ -197,28 +398,58 @@ export function buildTemplateRoutine(templateId, scheduleMode = 'cycle') {
       return {
         scheduleMode,
         splits: relabelSplits([
-          makeSplit('A', 'Peito & Tríceps', [{ id: 'peito', target: 16 }, { id: 'triceps', target: 12 }], ['seg']),
+          makeSplit(
+            'A',
+            'Peito & Tríceps',
+            [
+              px('supino_reto', setAdj(4), rep('6-10')),
+              px('supino_inclinado_halter', setAdj(4), rep('8-12')),
+              px('peck_deck', 3, '12-15'),
+              px('crossover_alto', 3, '12-15'),
+              px('triceps_barra_v', 4, '10-12'),
+              px('triceps_testa', 3, '8-12'),
+              px('triceps_corda', 3, '12-15')
+            ],
+            ['seg']
+          ),
           makeSplit(
             'B',
             'Costas, Bíceps & Antebraço',
-            [{ id: 'costas', target: 16 }, { id: 'biceps', target: 12 }, { id: 'antebraco', target: 6 }],
+            [
+              px('puxada_frontal', setAdj(4), rep('8-12')),
+              px('remada_curvada', setAdj(4), rep('8-10')),
+              px('remada_unilateral', 3, '10-12'),
+              px('pulldown', 3, '12-15'),
+              px('rosca_direta', 4, '8-12'),
+              px('rosca_martelo', 3, '10-12'),
+              px('rosca_inversa_barra', 3, '12-15')
+            ],
             ['ter']
           ),
           makeSplit(
             'C',
             'Pernas Completo',
             [
-              { id: 'quadriceps', target: 12 },
-              { id: 'posterior', target: 10 },
-              { id: 'gluteos', target: 8 },
-              { id: 'panturrilha', target: 8 }
+              px('agachamento_livre', setAdj(4), rep('8-10')),
+              px('leg_press_45', 3, '10-12'),
+              px('cadeira_extensora', 3, '12-15'),
+              px('stiff', 3, '8-12'),
+              px('cadeira_flexora', 3, '10-12'),
+              px('panturrilha_pe', 4, '12-15')
             ],
             ['qui']
           ),
           makeSplit(
             'D',
             'Ombros, Trapézio & Abdômen',
-            [{ id: 'ombros', target: 14 }, { id: 'trapezio', target: 10 }, { id: 'abdomen', target: 10 }],
+            [
+              px('desenvolvimento_halter', setAdj(4), rep('8-12')),
+              px('elevacao_lateral', 4, '12-15'),
+              px('crucifixo_inverso', 3, '12-15'),
+              px('encolhimento_halter', 4, '12-15'),
+              px('abdominal_supra', 3, '15-20'),
+              px('abdominal_infra', 3, '12-15')
+            ],
             ['sex']
           )
         ])
@@ -227,19 +458,69 @@ export function buildTemplateRoutine(templateId, scheduleMode = 'cycle') {
       return {
         scheduleMode,
         splits: relabelSplits([
-          makeSplit('A', 'Peito & Abdômen', [{ id: 'peito', target: 16 }, { id: 'abdomen', target: 10 }], ['seg']),
-          makeSplit('B', 'Costas & Trapézio', [{ id: 'costas', target: 16 }, { id: 'trapezio', target: 10 }], ['ter']),
+          makeSplit(
+            'A',
+            'Peito & Abdômen',
+            [
+              px('supino_reto', setAdj(4), rep('6-10')),
+              px('supino_inclinado_halter', setAdj(4), rep('8-12')),
+              px('supino_maquina', 3, '10-12'),
+              px('crossover_alto', 3, '12-15'),
+              px('abdominal_polia', 3, '12-15'),
+              px('prancha_isometrica', 3, '45-60s')
+            ],
+            ['seg']
+          ),
+          makeSplit(
+            'B',
+            'Costas & Trapézio',
+            [
+              px('barra_fixa', 4, '6-10'),
+              px('remada_curvada', setAdj(4), rep('8-10')),
+              px('puxada_triangulo', 3, '10-12'),
+              px('remada_baixa', 3, '10-12'),
+              px('encolhimento_barra', 4, '12-15')
+            ],
+            ['ter']
+          ),
           makeSplit(
             'C',
-            'Pernas (Quadríceps & Panturrilha)',
-            [{ id: 'quadriceps', target: 16 }, { id: 'panturrilha', target: 10 }],
+            'Quadríceps & Panturrilha',
+            [
+              px('agachamento_livre', setAdj(4), rep('8-10')),
+              px('agachamento_hack', 4, '10-12'),
+              px('leg_press_45', 3, '10-12'),
+              px('cadeira_extensora', 4, '12-15'),
+              px('panturrilha_pe', 4, '12-15'),
+              px('panturrilha_sentado', 3, '15-20')
+            ],
             ['qua']
           ),
-          makeSplit('D', 'Ombros & Braços', [{ id: 'ombros', target: 12 }, { id: 'biceps', target: 10 }, { id: 'triceps', target: 10 }], ['qui']),
+          makeSplit(
+            'D',
+            'Ombros & Braços',
+            [
+              px('desenvolvimento_halter', 4, '8-12'),
+              px('elevacao_lateral', 4, '12-15'),
+              px('crucifixo_inverso', 3, '12-15'),
+              px('rosca_direta', 3, '8-12'),
+              px('rosca_scott', 3, '10-12'),
+              px('triceps_testa', 3, '8-12'),
+              px('triceps_corda', 3, '10-15')
+            ],
+            ['qui']
+          ),
           makeSplit(
             'E',
             'Posterior, Glúteos & Antebraço',
-            [{ id: 'posterior', target: 12 }, { id: 'gluteos', target: 12 }, { id: 'antebraco', target: 8 }],
+            [
+              px('stiff', setAdj(4), rep('8-12')),
+              px('mesa_flexora', 4, '10-12'),
+              px('cadeira_flexora', 3, '12-15'),
+              px('elevacao_pelvica', 4, '8-12'),
+              px('cadeira_abdutora', 3, '12-15'),
+              px('rosca_punho_barra', 3, '12-15')
+            ],
             ['sex']
           )
         ])
@@ -248,12 +529,81 @@ export function buildTemplateRoutine(templateId, scheduleMode = 'cycle') {
       return {
         scheduleMode,
         splits: relabelSplits([
-          makeSplit('A', 'Peito & Abdômen', [{ id: 'peito', target: 16 }, { id: 'abdomen', target: 10 }], ['seg']),
-          makeSplit('B', 'Costas & Antebraço', [{ id: 'costas', target: 16 }, { id: 'antebraco', target: 8 }], ['ter']),
-          makeSplit('C', 'Quadríceps & Panturrilha', [{ id: 'quadriceps', target: 16 }, { id: 'panturrilha', target: 10 }], ['qua']),
-          makeSplit('D', 'Ombros & Trapézio', [{ id: 'ombros', target: 14 }, { id: 'trapezio', target: 10 }], ['qui']),
-          makeSplit('E', 'Bíceps & Tríceps', [{ id: 'biceps', target: 12 }, { id: 'triceps', target: 12 }], ['sex']),
-          makeSplit('F', 'Posterior & Glúteos', [{ id: 'posterior', target: 14 }, { id: 'gluteos', target: 14 }], ['sab'])
+          makeSplit(
+            'A',
+            'Peito & Abdômen',
+            [
+              px('supino_reto', setAdj(4), rep('6-10')),
+              px('supino_inclinado_halter', setAdj(4), rep('8-12')),
+              px('peck_deck', 3, '12-15'),
+              px('crossover_baixo', 3, '12-15'),
+              px('abdominal_supra', 4, '15-20')
+            ],
+            ['seg']
+          ),
+          makeSplit(
+            'B',
+            'Costas & Antebraço',
+            [
+              px('puxada_frontal', setAdj(4), rep('8-12')),
+              px('remada_curvada', setAdj(4), rep('8-10')),
+              px('remada_cavalinho', 3, '10-12'),
+              px('pulldown', 3, '12-15'),
+              px('rosca_inversa_barra', 3, '12-15'),
+              px('rosca_punho_barra', 3, '12-15')
+            ],
+            ['ter']
+          ),
+          makeSplit(
+            'C',
+            'Quadríceps & Panturrilha',
+            [
+              px('agachamento_livre', setAdj(4), rep('8-10')),
+              px('agachamento_hack', 4, '10-12'),
+              px('leg_press_45', 3, '10-12'),
+              px('cadeira_extensora', 4, '12-15'),
+              px('panturrilha_pe', 4, '12-15'),
+              px('panturrilha_sentado', 3, '15-20')
+            ],
+            ['qua']
+          ),
+          makeSplit(
+            'D',
+            'Ombros & Trapézio',
+            [
+              px('desenvolvimento_halter', setAdj(4), rep('8-12')),
+              px('elevacao_lateral', 4, '12-15'),
+              px('elevacao_lateral_polia', 3, '12-15'),
+              px('face_pull', 3, '12-15'),
+              px('encolhimento_halter', 4, '12-15')
+            ],
+            ['qui']
+          ),
+          makeSplit(
+            'E',
+            'Bíceps & Tríceps',
+            [
+              px('rosca_direta', 4, '8-12'),
+              px('rosca_inclinada', 3, '10-12'),
+              px('rosca_martelo', 3, '10-12'),
+              px('triceps_barra_v', 4, '10-12'),
+              px('triceps_frances', 3, '10-12'),
+              px('triceps_corda', 3, '12-15')
+            ],
+            ['sex']
+          ),
+          makeSplit(
+            'F',
+            'Posterior & Glúteos',
+            [
+              px('stiff', setAdj(4), rep('8-12')),
+              px('mesa_flexora', 4, '10-12'),
+              px('cadeira_flexora', 3, '12-15'),
+              px('elevacao_pelvica', 4, '8-12'),
+              px('cadeira_abdutora', 3, '12-15')
+            ],
+            ['sab']
+          )
         ])
       };
     case 'ZERO':
@@ -266,13 +616,13 @@ export function buildTemplateRoutine(templateId, scheduleMode = 'cycle') {
 }
 
 // ============================================================================
-// GERADOR DE FICHA RECOMENDADA (ONBOARDING E RECOMENDAÇÃO)
+// GERADOR DE FICHA RECOMENDADA (ONBOARDING E RECOMENDAÇÃO COM EXERCÍCIOS REAIS)
 // ============================================================================
 export function generateRecommendedRoutine({ sex = 'masculino', goal = 'massa', frequency = 4 }) {
   const freq = Math.min(6, Math.max(2, Number(frequency) || 4));
   const cardioGoalMin = goal === 'massa' ? 20 : goal === 'emagrecer' ? 35 : 25;
-  const volMod = goal === 'emagrecer' ? -2 : goal === 'saude' ? -2 : 0;
-  const adj = (base) => Math.max(6, base + volMod);
+  const rep = (base) => (goal === 'emagrecer' ? '12-15' : goal === 'saude' ? '10-12' : base);
+  const setAdj = (s) => (goal === 'massa' ? s : Math.max(2, s - 1));
 
   let splits = [];
   let summaryText = '';
@@ -284,10 +634,12 @@ export function generateRecommendedRoutine({ sex = 'masculino', goal = 'massa', 
           'A',
           'Inferior Completo (Glúteos & Quad)',
           [
-            { id: 'gluteos', target: adj(12) },
-            { id: 'quadriceps', target: adj(12) },
-            { id: 'posterior', target: adj(10) },
-            { id: 'panturrilha', target: 8 }
+            px('elevacao_pelvica', setAdj(4), rep('8-12')),
+            px('agachamento_livre', setAdj(4), rep('8-10')),
+            px('leg_press_45', 3, '10-12'),
+            px('mesa_flexora', 3, '10-12'),
+            px('cadeira_abdutora', 3, '12-15'),
+            px('panturrilha_pe', 3, '12-15')
           ],
           ['seg', 'qui']
         ),
@@ -295,12 +647,13 @@ export function generateRecommendedRoutine({ sex = 'masculino', goal = 'massa', 
           'B',
           'Superior & Core',
           [
-            { id: 'costas', target: adj(10) },
-            { id: 'peito', target: adj(8) },
-            { id: 'ombros', target: adj(10) },
-            { id: 'biceps', target: 6 },
-            { id: 'triceps', target: 6 },
-            { id: 'abdomen', target: 10 }
+            px('puxada_frontal', setAdj(4), rep('8-12')),
+            px('remada_baixa', 3, '10-12'),
+            px('supino_inclinado_halter', 3, '10-12'),
+            px('desenvolvimento_halter', 3, '10-12'),
+            px('elevacao_lateral', 3, '12-15'),
+            px('triceps_corda', 3, '12-15'),
+            px('abdominal_infra', 3, '12-15')
           ],
           ['ter', 'sex']
         )
@@ -312,9 +665,12 @@ export function generateRecommendedRoutine({ sex = 'masculino', goal = 'massa', 
           'A',
           'Glúteos & Posterior',
           [
-            { id: 'gluteos', target: adj(14) },
-            { id: 'posterior', target: adj(12) },
-            { id: 'panturrilha', target: 8 }
+            px('elevacao_pelvica', setAdj(4), rep('8-12')),
+            px('stiff', setAdj(4), rep('8-12')),
+            px('mesa_flexora', 3, '10-12'),
+            px('cadeira_abdutora', 4, '12-15'),
+            px('gluteo_polia', 3, '12-15'),
+            px('panturrilha_pe', 3, '12-15')
           ],
           ['seg']
         ),
@@ -322,12 +678,14 @@ export function generateRecommendedRoutine({ sex = 'masculino', goal = 'massa', 
           'B',
           'Superior Completo & Abdômen',
           [
-            { id: 'costas', target: adj(12) },
-            { id: 'ombros', target: adj(10) },
-            { id: 'peito', target: adj(8) },
-            { id: 'triceps', target: 8 },
-            { id: 'biceps', target: 8 },
-            { id: 'abdomen', target: 10 }
+            px('puxada_frontal', setAdj(4), rep('8-12')),
+            px('remada_baixa', 3, '10-12'),
+            px('supino_maquina', 3, '10-12'),
+            px('desenvolvimento_halter', 3, '10-12'),
+            px('elevacao_lateral', 3, '12-15'),
+            px('rosca_direta', 2, '10-12'),
+            px('triceps_corda', 2, '10-12'),
+            px('abdominal_supra', 3, '15-20')
           ],
           ['qua']
         ),
@@ -335,9 +693,11 @@ export function generateRecommendedRoutine({ sex = 'masculino', goal = 'massa', 
           'C',
           'Quadríceps & Glúteos',
           [
-            { id: 'quadriceps', target: adj(14) },
-            { id: 'gluteos', target: adj(10) },
-            { id: 'panturrilha', target: 8 }
+            px('agachamento_livre', setAdj(4), rep('8-10')),
+            px('leg_press_45', setAdj(4), rep('10-12')),
+            px('bulgaro_gluteo', 3, '10-12'),
+            px('cadeira_extensora', 4, '12-15'),
+            px('panturrilha_sentado', 3, '15-20')
           ],
           ['sex']
         )
@@ -348,77 +708,212 @@ export function generateRecommendedRoutine({ sex = 'masculino', goal = 'massa', 
         makeSplit(
           'A',
           'Quadríceps & Panturrilha',
-          [{ id: 'quadriceps', target: adj(16) }, { id: 'panturrilha', target: 10 }],
+          [
+            px('agachamento_livre', setAdj(4), rep('8-10')),
+            px('agachamento_hack', 3, '10-12'),
+            px('leg_press_45', 3, '10-12'),
+            px('cadeira_extensora', 4, '12-15'),
+            px('panturrilha_pe', 4, '12-15')
+          ],
           ['seg']
         ),
         makeSplit(
           'B',
           'Costas, Ombros & Bíceps',
-          [{ id: 'costas', target: adj(12) }, { id: 'ombros', target: adj(10) }, { id: 'biceps', target: 8 }],
+          [
+            px('puxada_frontal', setAdj(4), rep('8-12')),
+            px('remada_baixa', 3, '10-12'),
+            px('remada_unilateral', 3, '10-12'),
+            px('elevacao_lateral', 4, '12-15'),
+            px('rosca_direta', 3, '10-12'),
+            px('rosca_martelo', 2, '10-12')
+          ],
           ['ter']
         ),
         makeSplit(
           'C',
           'Posterior & Glúteos',
-          [{ id: 'posterior', target: adj(14) }, { id: 'gluteos', target: adj(16) }, { id: 'abdomen', target: 10 }],
+          [
+            px('elevacao_pelvica', setAdj(4), rep('8-12')),
+            px('stiff', setAdj(4), rep('8-12')),
+            px('mesa_flexora', 3, '10-12'),
+            px('cadeira_flexora', 3, '12-15'),
+            px('cadeira_abdutora', 4, '12-15'),
+            px('abdominal_infra', 3, '12-15')
+          ],
           ['qui']
         ),
         makeSplit(
           'D',
-          'Peito, Tríceps, Ombros & Core',
-          [{ id: 'peito', target: adj(10) }, { id: 'ombros', target: adj(10) }, { id: 'triceps', target: 8 }, { id: 'abdomen', target: 8 }],
+          'Peito, Ombros, Tríceps & Core',
+          [
+            px('supino_inclinado_halter', 3, '10-12'),
+            px('peck_deck', 3, '12-15'),
+            px('desenvolvimento_maquina', 3, '10-12'),
+            px('face_pull', 3, '12-15'),
+            px('triceps_corda', 3, '10-15'),
+            px('prancha_isometrica', 3, '45-60s')
+          ],
           ['sex']
         )
       ];
       summaryText = 'ABCD feminino com divisão estratégica entre Quadríceps e Posterior/Glúteos.';
     } else if (freq === 5) {
       splits = [
-        makeSplit('A', 'Quadríceps & Panturrilha', [{ id: 'quadriceps', target: adj(16) }, { id: 'panturrilha', target: 10 }], ['seg']),
-        makeSplit('B', 'Costas, Trapézio & Bíceps', [{ id: 'costas', target: adj(12) }, { id: 'trapezio', target: 8 }, { id: 'biceps', target: 8 }], ['ter']),
-        makeSplit('C', 'Glúteos & Posterior', [{ id: 'gluteos', target: adj(16) }, { id: 'posterior', target: adj(12) }], ['qua']),
-        makeSplit('D', 'Peito, Ombros & Tríceps', [{ id: 'peito', target: adj(10) }, { id: 'ombros', target: adj(12) }, { id: 'triceps', target: 8 }], ['qui']),
+        makeSplit(
+          'A',
+          'Quadríceps & Panturrilha',
+          [
+            px('agachamento_livre', setAdj(4), rep('8-10')),
+            px('agachamento_hack', 3, '10-12'),
+            px('leg_press_45', 3, '10-12'),
+            px('cadeira_extensora', 4, '12-15'),
+            px('panturrilha_pe', 4, '12-15')
+          ],
+          ['seg']
+        ),
+        makeSplit(
+          'B',
+          'Costas, Trapézio & Bíceps',
+          [
+            px('puxada_frontal', setAdj(4), rep('8-12')),
+            px('remada_curvada', 3, '8-12'),
+            px('remada_baixa', 3, '10-12'),
+            px('encolhimento_halter', 3, '12-15'),
+            px('rosca_direta', 3, '10-12')
+          ],
+          ['ter']
+        ),
+        makeSplit(
+          'C',
+          'Glúteos & Posterior',
+          [
+            px('elevacao_pelvica', setAdj(4), rep('8-12')),
+            px('stiff', setAdj(4), rep('8-12')),
+            px('mesa_flexora', 3, '10-12'),
+            px('gluteo_polia', 3, '12-15'),
+            px('cadeira_abdutora', 4, '12-15')
+          ],
+          ['qua']
+        ),
+        makeSplit(
+          'D',
+          'Peito, Ombros & Tríceps',
+          [
+            px('supino_inclinado_halter', 3, '10-12'),
+            px('peck_deck', 3, '12-15'),
+            px('desenvolvimento_halter', 3, '10-12'),
+            px('elevacao_lateral', 4, '12-15'),
+            px('triceps_corda', 3, '12-15')
+          ],
+          ['qui']
+        ),
         makeSplit(
           'E',
           'Inferior Metabólico & Abdômen',
-          [{ id: 'gluteos', target: adj(10) }, { id: 'posterior', target: adj(10) }, { id: 'quadriceps', target: adj(8) }, { id: 'abdomen', target: 12 }],
+          [
+            px('bulgaro_gluteo', 3, '10-12'),
+            px('passada_avanco', 3, '12'),
+            px('cadeira_flexora', 3, '12-15'),
+            px('cadeira_extensora', 3, '12-15'),
+            px('abdominal_supra', 3, '15-20'),
+            px('abdominal_infra', 3, '12-15')
+          ],
           ['sex']
         )
       ];
       summaryText = 'ABCDE feminino com 3 estímulos de inferiores/glúteos e 2 dias de superiores.';
     } else {
       splits = [
-        makeSplit('A', 'Quadríceps & Panturrilha', [{ id: 'quadriceps', target: adj(16) }, { id: 'panturrilha', target: 10 }], ['seg']),
-        makeSplit('B', 'Costas & Bíceps', [{ id: 'costas', target: adj(12) }, { id: 'biceps', target: 10 }, { id: 'antebraco', target: 6 }], ['ter']),
-        makeSplit('C', 'Posterior & Glúteos', [{ id: 'posterior', target: adj(14) }, { id: 'gluteos', target: adj(14) }], ['qua']),
-        makeSplit('D', 'Ombros & Tríceps', [{ id: 'ombros', target: adj(12) }, { id: 'peito', target: adj(8) }, { id: 'triceps', target: 10 }], ['qui']),
-        makeSplit('E', 'Glúteos Isolados & Abdômen', [{ id: 'gluteos', target: adj(14) }, { id: 'abdomen', target: 12 }], ['sex']),
-        makeSplit('F', 'Costas, Ombros & Panturrilha', [{ id: 'costas', target: adj(10) }, { id: 'ombros', target: adj(10) }, { id: 'panturrilha', target: 10 }], ['sab'])
+        makeSplit(
+          'A',
+          'Quadríceps & Panturrilha',
+          [
+            px('agachamento_livre', setAdj(4), rep('8-10')),
+            px('agachamento_hack', 3, '10-12'),
+            px('leg_press_45', 3, '10-12'),
+            px('cadeira_extensora', 4, '12-15'),
+            px('panturrilha_pe', 4, '12-15')
+          ],
+          ['seg']
+        ),
+        makeSplit(
+          'B',
+          'Costas & Bíceps',
+          [
+            px('puxada_frontal', setAdj(4), rep('8-12')),
+            px('remada_baixa', 3, '10-12'),
+            px('pulldown', 3, '12-15'),
+            px('rosca_direta', 3, '10-12'),
+            px('rosca_martelo', 3, '10-12')
+          ],
+          ['ter']
+        ),
+        makeSplit(
+          'C',
+          'Posterior & Glúteos',
+          [
+            px('stiff', setAdj(4), rep('8-12')),
+            px('mesa_flexora', 4, '10-12'),
+            px('cadeira_flexora', 3, '12-15'),
+            px('elevacao_pelvica', 4, '8-12')
+          ],
+          ['qua']
+        ),
+        makeSplit(
+          'D',
+          'Ombros, Peito & Tríceps',
+          [
+            px('desenvolvimento_halter', 3, '10-12'),
+            px('elevacao_lateral', 4, '12-15'),
+            px('supino_maquina', 3, '10-12'),
+            px('triceps_corda', 3, '12-15')
+          ],
+          ['qui']
+        ),
+        makeSplit(
+          'E',
+          'Glúteos Isolados & Abdômen',
+          [
+            px('elevacao_pelvica', 4, '10-12'),
+            px('cadeira_abdutora', 4, '12-15'),
+            px('gluteo_polia', 3, '12-15'),
+            px('abdominal_supra', 3, '15-20'),
+            px('prancha_isometrica', 3, '45-60s')
+          ],
+          ['sex']
+        ),
+        makeSplit(
+          'F',
+          'Costas, Ombros & Panturrilha',
+          [
+            px('puxada_triangulo', 3, '10-12'),
+            px('face_pull', 3, '12-15'),
+            px('elevacao_lateral_polia', 3, '12-15'),
+            px('panturrilha_sentado', 4, '15-20')
+          ],
+          ['sab']
+        )
       ];
       summaryText = 'ABCDEF feminino de alta frequência para glúteos e definição simétrica.';
     }
   } else {
     // Masculino
     if (freq === 2) {
-      splits = buildTemplateRoutine('AB', 'cycle').splits;
+      splits = buildTemplateRoutine('AB', 'cycle', goal).splits;
       summaryText = 'Divisão AB clássica (Superior / Inferior) ideal para 2–4x na semana.';
     } else if (freq === 3) {
-      splits = buildTemplateRoutine('ABC', 'cycle').splits;
+      splits = buildTemplateRoutine('ABC', 'cycle', goal).splits;
       summaryText = 'Divisão ABC (Push / Pull / Legs) equilibrada para força e hipertrofia.';
     } else if (freq === 4) {
-      splits = buildTemplateRoutine('ABCD', 'cycle').splits;
+      splits = buildTemplateRoutine('ABCD', 'cycle', goal).splits;
       summaryText = 'Divisão ABCD clássica separando grandes grupos e braços/ombros.';
     } else if (freq === 5) {
-      splits = buildTemplateRoutine('ABCDE', 'cycle').splits;
+      splits = buildTemplateRoutine('ABCDE', 'cycle', goal).splits;
       summaryText = 'Divisão ABCDE com alto volume específico por grupo muscular.';
     } else {
-      splits = buildTemplateRoutine('ABCDEF', 'cycle').splits;
+      splits = buildTemplateRoutine('ABCDEF', 'cycle', goal).splits;
       summaryText = 'Divisão ABCDEF de 6 treinos com foco isolado e recuperação otimizada.';
-    }
-    if (volMod !== 0) {
-      splits = splits.map((sp) => ({
-        ...sp,
-        muscles: sp.muscles.map((m) => ({ ...m, target: adj(m.target) }))
-      }));
     }
   }
 
@@ -438,7 +933,10 @@ export function generateRecommendedRoutine({ sex = 'masculino', goal = 'massa', 
 export function getSynergySuggestions(selectedMuscleIds = []) {
   const selectedSet = new Set(selectedMuscleIds.map(normalizeMuscleId));
   if (selectedSet.size === 0) {
-    return { muscles: [], note: 'Selecione pelo menos 1 músculo para ver combinações recomendadas.' };
+    return {
+      muscles: [],
+      note: 'Adicione um exercício para ver sugestões de músculos sinérgicos.'
+    };
   }
 
   const scoreMap = new Map();
@@ -453,7 +951,6 @@ export function getSynergySuggestions(selectedMuscleIds = []) {
     }
   });
 
-  // Abdômen combina bem com qualquer dia
   if (!selectedSet.has('abdomen') && MUSCLE_MAP.abdomen) {
     scoreMap.set('abdomen', (scoreMap.get('abdomen') || 0) + 2);
   }
@@ -468,13 +965,23 @@ export function getSynergySuggestions(selectedMuscleIds = []) {
   };
 }
 
-export function getRoutineWarnings(splits = [], scheduleMode = 'cycle') {
+export function getRoutineWarnings(splits = [], scheduleMode = 'cycle', allExercises = DEFAULT_EXERCISES) {
   const warnings = [];
   const hasThreeOrMore = splits.length >= 3;
 
   splits.forEach((split) => {
-    const muscleIds = (split.muscles || []).map((m) => normalizeMuscleId(m.id));
-    const totalSeries = (split.muscles || []).reduce((sum, m) => sum + (Number(m.target) || 0), 0);
+    const hasPlanned = Array.isArray(split.exercises);
+    const summary = hasPlanned
+      ? calculateSplitMuscleSummary(split.exercises, allExercises)
+      : null;
+
+    const muscleIds = summary
+      ? summary.primaryMuscleIds
+      : (split.muscles || []).map((m) => normalizeMuscleId(m.id));
+
+    const totalSeries = summary
+      ? summary.totalPhysicalSets
+      : (split.muscles || []).reduce((sum, m) => sum + (Number(m.target) || 0), 0);
 
     // 1. Ficha 3+ treinos misturando grande de superior e grande de inferior no mesmo dia
     if (hasThreeOrMore) {
@@ -489,7 +996,7 @@ export function getRoutineWarnings(splits = [], scheduleMode = 'cycle') {
       }
     }
 
-    // 2. Único dia acima de 34 séries totais
+    // 2. Único dia acima de 34 séries físicas totais
     if (totalSeries > 34) {
       warnings.push({
         id: `vol_${split.id}`,
@@ -507,9 +1014,14 @@ export function getRoutineWarnings(splits = [], scheduleMode = 'cycle') {
     });
 
     splits.forEach((split) => {
-      const largeIds = (split.muscles || [])
-        .map((m) => normalizeMuscleId(m.id))
-        .filter(isLargeMuscle);
+      const summary = Array.isArray(split.exercises)
+        ? calculateSplitMuscleSummary(split.exercises, allExercises)
+        : null;
+      const muscleIds = summary
+        ? summary.primaryMuscleIds
+        : (split.muscles || []).map((m) => normalizeMuscleId(m.id));
+      const largeIds = muscleIds.filter(isLargeMuscle);
+
       (split.weekdays || []).forEach((wdId) => {
         if (dayMuscles[wdId]) {
           largeIds.forEach((mId) => dayMuscles[wdId].add(mId));
@@ -518,7 +1030,7 @@ export function getRoutineWarnings(splits = [], scheduleMode = 'cycle') {
     });
 
     const flaggedPairs = new Set();
-    for (let i = 0; i < WEEKDAYS.length; i++) {
+    for (let i = 0; i < WEEKDAYS.length; i += 1) {
       const currDay = WEEKDAYS[i];
       const nextDay = WEEKDAYS[(i + 1) % WEEKDAYS.length];
       dayMuscles[currDay.id].forEach((mId) => {

@@ -10,7 +10,8 @@ import {
   Trophy,
   Zap
 } from 'lucide-react';
-import { MUSCLE_MAP, WEEKDAYS } from '../data/muscles';
+import { WEEKDAYS } from '../data/muscles';
+import { calculateSplitMuscleSummary } from '../data/routines';
 import { daysAgo, getTodayWeekdayId } from '../utils/helpers';
 
 export function DashboardView({
@@ -20,6 +21,7 @@ export function DashboardView({
   unlockedCount,
   totalTrophies,
   routine,
+  allExercises = [],
   splitInsights,
   todayWater,
   todayCardio,
@@ -378,7 +380,12 @@ export function DashboardView({
 
           const last = splitInsights.lastBySplit[split.id];
           const days = last ? daysAgo(last.finishedAt) : null;
-          const totalTargetSeries = (split.muscles || []).reduce((sum, m) => sum + (Number(m.target) || 0), 0);
+          const plannedExercises = split.exercises || [];
+          const summary = calculateSplitMuscleSummary(plannedExercises, allExercises);
+          const totalTargetSeries =
+            summary.totalPhysicalSets > 0
+              ? summary.totalPhysicalSets
+              : (split.muscles || []).reduce((sum, m) => sum + (Number(m.target) || 0), 0);
 
           return (
             <div
@@ -416,8 +423,9 @@ export function DashboardView({
 
                 <div className="flex items-baseline justify-between gap-2">
                   <h3 className="text-lg font-black text-white leading-snug">{split.name}</h3>
-                  {totalTargetSeries > 0 && (
+                  {(plannedExercises.length > 0 || totalTargetSeries > 0) && (
                     <span className="text-[11px] font-bold text-zinc-500 tabular-nums shrink-0">
+                      {plannedExercises.length > 0 ? `${plannedExercises.length} ex. • ` : ''}
                       {totalTargetSeries} séries
                     </span>
                   )}
@@ -445,20 +453,30 @@ export function DashboardView({
                 )}
 
                 <div className="flex flex-wrap gap-1.5 mt-3">
-                  {(split.muscles || []).length === 0 ? (
-                    <span className="text-xs text-zinc-500 italic">Nenhum músculo vinculado (treino livre)</span>
+                  {summary.musclesList.length === 0 ? (
+                    <span className="text-xs text-zinc-500 italic">Nenhum exercício planejado (treino livre)</span>
                   ) : (
-                    split.muscles.map((m) => (
+                    summary.musclesList.map((m) => (
                       <span
                         key={m.id}
                         className="text-xs font-semibold px-2.5 py-1 rounded-xl forja-surface text-zinc-200 tabular-nums"
                       >
-                        {MUSCLE_MAP[m.id]?.name || m.id}:{' '}
-                        <span className="text-orange-400 font-bold">{m.target}s</span>
+                        {m.name}:{' '}
+                        <span className="text-orange-400 font-bold">{m.sets}s</span>
                       </span>
                     ))
                   )}
                 </div>
+
+                {plannedExercises.length > 0 && (
+                  <p className="text-[11px] text-zinc-400 mt-2.5 line-clamp-2 leading-relaxed">
+                    {plannedExercises
+                      .slice(0, 3)
+                      .map((ex) => ex.name)
+                      .join(' • ')}
+                    {plannedExercises.length > 3 ? ` +${plannedExercises.length - 3}` : ''}
+                  </p>
+                )}
               </div>
 
               <button

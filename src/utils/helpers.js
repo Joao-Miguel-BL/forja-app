@@ -1,5 +1,6 @@
+import { DEFAULT_EXERCISES, getExerciseMeta } from '../data/exercises';
 import { RANKS, TROPHY_DEFINITIONS } from '../data/gamification';
-import { MUSCLE_LABELS, WEEKDAYS, normalizeMuscleId } from '../data/muscles';
+import { MUSCLE_GROUPS, MUSCLE_LABELS, WEEKDAYS, normalizeMuscleId } from '../data/muscles';
 
 export function playTimerBeep() {
   try {
@@ -269,6 +270,83 @@ export function calculateEpley1RM(weight, reps) {
   return Math.round(w * (1 + r / 30) * 10) / 10;
 }
 
+export function parseDefaultRepFromRange(repRange) {
+  if (!repRange || typeof repRange !== 'string') return '';
+  const matches = repRange.match(/\d+/g);
+  if (!matches || matches.length === 0) return '';
+  return String(parseInt(matches[0], 10));
+}
+
+export function calculateWeeklyMuscleVolume(
+  history = [],
+  allExercises = DEFAULT_EXERCISES,
+  referenceDate = new Date()
+) {
+  const targetWeekKey = getWeekKey(referenceDate);
+  const byMuscleMap = new Map(
+    MUSCLE_GROUPS.map((m) => [
+      m.id,
+      {
+        id: m.id,
+        name: m.name,
+        shortName: m.shortName,
+        size: m.size,
+        region: m.region,
+        defaultTarget: m.defaultTarget,
+        total: 0,
+        composto: 0,
+        isolado: 0
+      }
+    ])
+  );
+
+  let workoutsCount = 0;
+  let totalPhysicalSets = 0;
+
+  (history || []).forEach((w) => {
+    if (!w?.finishedAt || getWeekKey(w.finishedAt) !== targetWeekKey) return;
+    workoutsCount += 1;
+
+    if (Array.isArray(w.exercises) && w.exercises.length > 0) {
+      w.exercises.forEach((ex) => {
+        const doneSets = (ex.sets || []).filter((s) => s.completed).length;
+        if (doneSets === 0) return;
+        totalPhysicalSets += doneSets;
+        const meta = getExerciseMeta(ex, allExercises);
+        meta.primarios.forEach((mId) => {
+          const entry = byMuscleMap.get(mId);
+          if (!entry) return;
+          entry.total += doneSets;
+          if (meta.tipo === 'composto') {
+            entry.composto += doneSets;
+          } else {
+            entry.isolado += doneSets;
+          }
+        });
+      });
+    } else if (w.muscleSets && typeof w.muscleSets === 'object') {
+      // Fallback para registros legados sem array detalhado de exercícios
+      Object.entries(w.muscleSets).forEach(([rawMId, count]) => {
+        const mId = normalizeMuscleId(rawMId);
+        const entry = byMuscleMap.get(mId);
+        const n = Number(count) || 0;
+        if (entry && n > 0) {
+          entry.total += n;
+          entry.isolado += n;
+          totalPhysicalSets += n;
+        }
+      });
+    }
+  });
+
+  return {
+    weekKey: targetWeekKey,
+    workoutsCount,
+    totalPhysicalSets,
+    byMuscle: [...byMuscleMap.values()]
+  };
+}
+
 export function getRecordedExercises(history = [], allExercises = []) {
   const map = new Map();
   const libMap = new Map(allExercises.map((e) => [e.id, e]));
@@ -280,14 +358,16 @@ export function getRecordedExercises(history = [], allExercises = []) {
         const doneSets = (ex.sets || []).filter((s) => s.completed);
         if (doneSets.length === 0) return;
         const lib = libMap.get(ex.exerciseId);
-        const muscle = normalizeMuscleId(lib?.muscle || ex.muscle || 'peito');
+        const meta = getExerciseMeta(lib || ex, allExercises);
+        const muscle = meta.muscle;
         const maxW = doneSets.reduce((m, s) => Math.max(m, parseFloat(s.weight) || 0), 0);
         const prev = map.get(ex.exerciseId);
         map.set(ex.exerciseId, {
           id: ex.exerciseId,
           name: lib?.name || ex.name,
           muscle,
-          muscleLabel: MUSCLE_LABELS[muscle] || muscle,
+          primarios: meta.primarios,
+          muscleLabel: meta.primarios.map((id) => MUSCLE_LABELS[id] || id).join(' + '),
           sessionsCount: (prev?.sessionsCount || 0) + 1,
           bestWeight: Math.max(prev?.bestWeight || 0, maxW)
         });

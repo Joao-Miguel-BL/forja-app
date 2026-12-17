@@ -10,8 +10,12 @@ import {
   Sparkles,
   User
 } from 'lucide-react';
-import { MUSCLE_MAP } from '../data/muscles';
-import { buildTemplateRoutine, createLegacyV1Routine, generateRecommendedRoutine } from '../data/routines';
+import {
+  buildTemplateRoutine,
+  calculateSplitMuscleSummary,
+  createLegacyV1Routine,
+  generateRecommendedRoutine
+} from '../data/routines';
 
 const GOALS = [
   { id: 'massa', label: 'Ganhar Massa', desc: 'Hipertrofia e força progressiva', cardio: 20 },
@@ -220,30 +224,50 @@ export function OnboardingModal({
                 </div>
               </div>
 
-              <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
-                {recommended.routine.splits.map((sp) => (
-                  <div key={sp.id} className="forja-surface rounded-2xl p-3">
-                    <div className="flex items-center justify-between mb-1.5">
-                      <p className="text-sm font-extrabold text-white">
-                        <span className="text-orange-400 mr-1.5">{sp.code}</span>
-                        {sp.name}
-                      </p>
-                      <span className="text-[11px] font-bold text-zinc-400 tabular-nums">
-                        {sp.muscles.reduce((sum, m) => sum + m.target, 0)} séries
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {sp.muscles.map((m) => (
-                        <span
-                          key={m.id}
-                          className="text-[11px] px-2 py-0.5 rounded-lg bg-[#070709] border border-white/[0.08] text-zinc-300"
-                        >
-                          {MUSCLE_MAP[m.id]?.name || m.id} • <span className="text-orange-400 font-bold">{m.target}s</span>
+              <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
+                {recommended.routine.splits.map((sp) => {
+                  const summary = calculateSplitMuscleSummary(sp.exercises || []);
+                  return (
+                    <div key={sp.id} className="forja-surface rounded-2xl p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-extrabold text-white">
+                          <span className="text-orange-400 mr-1.5">{sp.code}</span>
+                          {sp.name}
+                        </p>
+                        <span className="text-[11px] font-bold text-zinc-400 tabular-nums shrink-0">
+                          {summary.totalExercises} ex. • {summary.totalPhysicalSets} séries
                         </span>
-                      ))}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {summary.musclesList.map((m) => (
+                          <span
+                            key={m.id}
+                            className="text-[11px] px-2 py-0.5 rounded-lg bg-[#070709] border border-white/[0.08] text-zinc-300"
+                          >
+                            {m.name} • <span className="text-orange-400 font-bold">{m.sets}s</span>
+                          </span>
+                        ))}
+                      </div>
+                      {(sp.exercises || []).length > 0 && (
+                        <div className="pt-1.5 border-t border-white/[0.06] space-y-1">
+                          {sp.exercises.map((ex, i) => (
+                            <div
+                              key={ex.uid || i}
+                              className="flex items-center justify-between text-[11px] text-zinc-400"
+                            >
+                              <span className="truncate pr-2">
+                                {i + 1}. {ex.name}
+                              </span>
+                              <span className="font-bold text-zinc-300 tabular-nums shrink-0">
+                                {ex.sets}× {ex.repRange || '8-12'}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 

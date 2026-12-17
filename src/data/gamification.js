@@ -11,6 +11,7 @@ export const DEFAULT_PROFILE = {
   weeklyGoal: 4,
   restLargeSec: 120,
   restSmallSec: 60,
+  weeklyVolumeGoalsEnabled: true,
   profileV2Completed: false
 };
 

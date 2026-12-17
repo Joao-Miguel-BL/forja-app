@@ -13,6 +13,7 @@ import {
 import { MUSCLE_LABELS } from '../data/muscles';
 import { formatDateBR, formatDuration, getDateKeyFromIso } from '../utils/helpers';
 import { ExerciseEvolutionView } from './ExerciseEvolutionView';
+import { WeeklyVolumePanel } from './WeeklyVolumePanel';
 
 export function HistoryView({
   history,
@@ -21,6 +22,10 @@ export function HistoryView({
   allExercises,
   prs,
   exerciseNotes,
+  muscleTargets,
+  weeklyVolumeGoalsEnabled = true,
+  onToggleWeeklyGoals,
+  onOpenWeeklyTargetsSettings,
   onRepeat,
   onShareWorkout,
   onDeleteWorkout,
@@ -78,7 +83,17 @@ export function HistoryView({
       </div>
 
       {section === 'evolucao' ? (
-        <ExerciseEvolutionView history={history} allExercises={allExercises} prs={prs} />
+        <div className="space-y-4">
+          <WeeklyVolumePanel
+            history={history}
+            allExercises={allExercises}
+            muscleTargets={muscleTargets}
+            goalsEnabled={weeklyVolumeGoalsEnabled}
+            onToggleGoalsEnabled={onToggleWeeklyGoals}
+            onOpenTargetsSettings={onOpenWeeklyTargetsSettings}
+          />
+          <ExerciseEvolutionView history={history} allExercises={allExercises} prs={prs} />
+        </div>
       ) : (
         <>
           <div className="flex gap-1 forja-card p-1 rounded-2xl w-fit">
@@ -176,6 +191,11 @@ export function HistoryView({
                           {item.allGoalsMet && (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
                               META 100%
+                            </span>
+                          )}
+                          {item.totalSets === 0 && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-300 border border-orange-500/30">
+                              Modo Cronômetro
                             </span>
                           )}
                           {waterHit && (

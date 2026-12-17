@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CheckCheck,
   CheckCircle2,
+  Clock,
   Droplets,
   Dumbbell,
   HeartPulse,
@@ -21,10 +23,10 @@ import {
   signInWithPopup,
   signOut
 } from './firebase';
-import { DEFAULT_EXERCISES } from './data/exercises';
+import { DEFAULT_EXERCISES, getExerciseMeta, normalizeExercise } from './data/exercises';
 import { DEFAULT_PROFILE, TROPHY_DEFINITIONS } from './data/gamification';
-import { DEFAULT_TARGETS, MUSCLE_LABELS, isLargeMuscle, normalizeMuscleId } from './data/muscles';
-import { createLegacyV1Routine, normalizeRoutine } from './data/routines';
+import { DEFAULT_TARGETS, MUSCLE_LABELS, isLargeMuscle } from './data/muscles';
+import { calculateSplitMuscleSummary, createLegacyV1Routine, normalizeRoutine } from './data/routines';
 import {
   calculateWaterStreak,
   calculateWeeklyStats,
@@ -32,6 +34,7 @@ import {
   getDateKeyFromIso,
   getLevelInfo,
   getTodayKey,
+  parseDefaultRepFromRange,
   playTimerBeep
 } from './utils/helpers';
 import { ActiveWorkoutView } from './components/ActiveWorkoutView';
@@ -81,7 +84,8 @@ export default function App() {
 
   // Navegação e Modais
   const [activeTab, setActiveTab] = useState('treinar'); // 'treinar' | 'historico' | 'trofeus' | 'recordes'
-  const [showExercisePicker, setShowExercisePicker] = useState(false);
+  const [pickerState, setPickerState] = useState(null); // null | { mode: 'add' | 'replace', targetUid?, initialMuscle? }
+  const [finishChoiceModal, setFinishChoiceModal] = useState(null);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState('ficha');
   const [showCardioModal, setShowCardioModal] = useState(false);
@@ -183,8 +187,14 @@ export default function App() {
           const mergedProfile = { ...DEFAULT_PROFILE, ...(data.profile || {}) };
           setProfile(mergedProfile);
 
+          const combinedExercises = [
+            ...DEFAULT_EXERCISES,
+            ...(Array.isArray(data.customExercises) ? data.customExercises : []).map((e) =>
+              normalizeExercise(e)
+            )
+          ];
           const resolvedRoutine = data.routine
-            ? normalizeRoutine(data.routine, data.muscleTargets)
+            ? normalizeRoutine(data.routine, data.muscleTargets, combinedExercises)
             : createLegacyV1Routine(data.muscleTargets);
           setRoutine(resolvedRoutine);
 
@@ -323,7 +333,10 @@ export default function App() {
   // ============================================================================
   // DADOS DERIVADOS (Nível, Troféus, Ciclo, Água, Cardio, Streak)
   // ============================================================================
-  const allExercises = useMemo(() => [...DEFAULT_EXERCISES, ...customExercises], [customExercises]);
+  const allExercises = useMemo(
+    () => [...DEFAULT_EXERCISES, ...customExercises.map((e) => normalizeExercise(e))],
+    [customExercises]
+  );
   const levelInfo = useMemo(() => getLevelInfo(xp), [xp]);
   const activeSplits = useMemo(() => routine?.splits || [], [routine]);
 
@@ -551,44 +564,98 @@ export default function App() {
     const split = activeSplits.find((s) => s.id === splitId);
     const resolvedSplitName = split?.name || fallbackSplitName || 'Treino Livre';
     const resolvedSplitId = split?.id || splitId || 'livre';
+    const nowTs = Date.now();
+
+    let initialExercises = [];
+    if (Array.isArray(templateExercises) && templateExercises.length > 0) {
+      initialExercises = templateExercises.map((ex, idx) => {
+        const meta = getExerciseMeta(ex, allExercises);
+        return {
+          uid: `ex_${nowTs}_${idx}`,
+          exerciseId: ex.exerciseId,
+          name: ex.name,
+          muscle: meta.muscle,
+          primarios: meta.primarios,
+          secundarios: meta.secundarios,
+          tipo: meta.tipo,
+          repRange: ex.repRange || '',
+          sets: (ex.sets || [{ weight: '', reps: '' }]).map((s, sIdx) => ({
+            id: `set_${nowTs}_${idx}_${sIdx}`,
+            weight: s.weight ?? '',
+            reps: s.reps ?? '',
+            completed: false
+          }))
+        };
+      });
+    } else if (split && Array.isArray(split.exercises) && split.exercises.length > 0) {
+      initialExercises = split.exercises.map((planEx, idx) => {
+        const meta = getExerciseMeta(planEx, allExercises);
+        const plannedCount = Math.min(10, Math.max(1, Number(planEx.sets) || 3));
+        return {
+          uid: `ex_${nowTs}_${idx}`,
+          exerciseId: planEx.exerciseId,
+          name: planEx.name,
+          muscle: meta.muscle,
+          primarios: meta.primarios,
+          secundarios: meta.secundarios,
+          tipo: meta.tipo,
+          repRange: planEx.repRange || '',
+          sets: Array.from({ length: plannedCount }, (_, sIdx) => ({
+            id: `set_${nowTs}_${idx}_${sIdx}`,
+            weight: '',
+            reps: '',
+            completed: false
+          }))
+        };
+      });
+    }
 
     const newWorkout = {
-      id: `wk_${Date.now()}`,
+      id: `wk_${nowTs}`,
       splitId: resolvedSplitId,
       splitName: resolvedSplitName,
       startedAt: new Date().toISOString(),
       goalsNotified: {},
-      exercises: templateExercises
-        ? templateExercises.map((ex, idx) => ({
-            uid: `ex_${Date.now()}_${idx}`,
-            exerciseId: ex.exerciseId,
-            name: ex.name,
-            muscle: normalizeMuscleId(ex.muscle),
-            sets: (ex.sets || [{ weight: '', reps: '' }]).map((s, sIdx) => ({
-              id: `set_${Date.now()}_${idx}_${sIdx}`,
-              weight: s.weight ?? '',
-              reps: s.reps ?? '',
-              completed: false
-            }))
-          }))
-        : []
+      exercises: initialExercises
     };
     setActiveWorkout(newWorkout);
     setActiveTab('treinar');
     persistState({ activeWorkout: newWorkout });
   };
 
+  const saveCustomExercise = ({ name, primarios, secundarios = [], tipo }) => {
+    const trimmed = (name || '').trim();
+    if (!trimmed) return null;
+    const newEx = normalizeExercise({
+      id: `custom_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      name: trimmed,
+      primarios: Array.isArray(primarios) && primarios.length > 0 ? primarios : ['peito'],
+      secundarios: Array.isArray(secundarios) ? secundarios : [],
+      tipo
+    });
+    const nextCustom = [...customExercises, newEx];
+    setCustomExercises(nextCustom);
+    persistState({ customExercises: nextCustom });
+    return newEx;
+  };
+
   const addExerciseToWorkout = (exercise) => {
     if (!activeWorkout) return;
+    const meta = getExerciseMeta(exercise, allExercises);
     const last = lastExerciseLog[exercise.id];
+    const nowTs = Date.now();
     const newEx = {
-      uid: `ex_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      uid: `ex_${nowTs}_${Math.random().toString(36).slice(2, 6)}`,
       exerciseId: exercise.id,
       name: exercise.name,
-      muscle: normalizeMuscleId(exercise.muscle),
+      muscle: meta.muscle,
+      primarios: meta.primarios,
+      secundarios: meta.secundarios,
+      tipo: meta.tipo,
+      repRange: '8-12',
       sets: [
         {
-          id: `set_${Date.now()}_1`,
+          id: `set_${nowTs}_1`,
           weight: last?.weight ? String(last.weight) : '',
           reps: last?.reps ? String(last.reps) : '10',
           completed: false
@@ -597,18 +664,39 @@ export default function App() {
     };
     const updated = { ...activeWorkout, exercises: [...activeWorkout.exercises, newEx] };
     setActiveWorkout(updated);
-    setShowExercisePicker(false);
+    setPickerState(null);
     persistState({ activeWorkout: updated });
   };
 
-  const createCustomExercise = (name, muscle) => {
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    const newEx = { id: `custom_${Date.now()}`, name: trimmed, muscle: normalizeMuscleId(muscle) };
-    const nextCustom = [...customExercises, newEx];
-    setCustomExercises(nextCustom);
-    persistState({ customExercises: nextCustom });
-    addExerciseToWorkout(newEx);
+  const replaceExerciseInWorkout = (targetUid, exercise) => {
+    if (!activeWorkout) return;
+    const meta = getExerciseMeta(exercise, allExercises);
+    const nowTs = Date.now();
+    const updated = {
+      ...activeWorkout,
+      exercises: activeWorkout.exercises.map((ex, idx) => {
+        if (ex.uid !== targetUid) return ex;
+        const count = Math.max(1, ex.sets?.length || 3);
+        return {
+          ...ex,
+          exerciseId: exercise.id,
+          name: exercise.name,
+          muscle: meta.muscle,
+          primarios: meta.primarios,
+          secundarios: meta.secundarios,
+          tipo: meta.tipo,
+          sets: Array.from({ length: count }, (_, sIdx) => ({
+            id: `set_${nowTs}_${idx}_${sIdx}`,
+            weight: '',
+            reps: '',
+            completed: false
+          }))
+        };
+      })
+    };
+    setActiveWorkout(updated);
+    setPickerState(null);
+    persistState({ activeWorkout: updated });
   };
 
   const saveExerciseNote = (exerciseId, noteText) => {
@@ -637,7 +725,7 @@ export default function App() {
             {
               id: `set_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
               weight: prevSet?.weight ?? '',
-              reps: prevSet?.reps ?? '10',
+              reps: prevSet?.reps ?? '',
               completed: false
             }
           ]
@@ -684,80 +772,161 @@ export default function App() {
     persistState({ activeWorkout: updated });
   };
 
+  const getPlannedMuscleTotals = (exercisesList) => {
+    const plannedByMuscle = {};
+    (exercisesList || []).forEach((ex) => {
+      const meta = getExerciseMeta(ex, allExercises);
+      const count = ex.sets?.length || 0;
+      meta.primarios.forEach((mId) => {
+        plannedByMuscle[mId] = (plannedByMuscle[mId] || 0) + count;
+      });
+    });
+    return plannedByMuscle;
+  };
+
+  const getDoneMuscleTotals = (exercisesList) => {
+    const doneByMuscle = {};
+    (exercisesList || []).forEach((ex) => {
+      const meta = getExerciseMeta(ex, allExercises);
+      const done = (ex.sets || []).filter((s) => s.completed).length;
+      if (done === 0) return;
+      meta.primarios.forEach((mId) => {
+        doneByMuscle[mId] = (doneByMuscle[mId] || 0) + done;
+      });
+    });
+    return doneByMuscle;
+  };
+
+  const notifySessionMuscleGoalsAndRest = (nextExercises, targetEx, checkedSets = []) => {
+    const goalsNotified = { ...(activeWorkout.goalsNotified || {}) };
+    const meta = getExerciseMeta(targetEx, allExercises);
+    const plannedByMuscle = getPlannedMuscleTotals(nextExercises);
+    const doneByMuscle = getDoneMuscleTotals(nextExercises);
+
+    meta.primarios.forEach((mId) => {
+      const goal = plannedByMuscle[mId] || 0;
+      const done = doneByMuscle[mId] || 0;
+      if (goal > 0 && done >= goal && !goalsNotified[mId]) {
+        goalsNotified[mId] = true;
+        pushToast(
+          `MÚSCULO CONCLUÍDO: ${MUSCLE_LABELS[mId] || mId}!`,
+          `${done}/${goal} séries concluídas (+100 XP no final)`,
+          'emerald'
+        );
+      }
+    });
+
+    const maxCheckedW = checkedSets.reduce((m, s) => Math.max(m, parseFloat(s?.weight) || 0), 0);
+    const prevPr = prs[targetEx.exerciseId]?.weight || 0;
+    if (maxCheckedW > 0 && maxCheckedW > prevPr) {
+      pushToast(`NOVO RECORDE (PR)!`, `${targetEx.name}: ${maxCheckedW} kg (+50 XP)`, 'orange');
+    }
+
+    if (autoStartRest) {
+      const primaryMuscle = meta.primarios[0];
+      const isLarge = isLargeMuscle(primaryMuscle);
+      const restDuration = isLarge ? profile.restLargeSec ?? 120 : profile.restSmallSec ?? 60;
+      startRestTimer(restDuration, isLarge ? 'Músculo Grande' : 'Músculo Pequeno');
+    }
+
+    return goalsNotified;
+  };
+
   const toggleSetCompleted = (exUid, setId) => {
     if (!activeWorkout) return;
     let toggledToCompleted = false;
-    let targetMuscle = null;
     let targetEx = null;
     let toggledSet = null;
 
     const nextExercises = activeWorkout.exercises.map((ex) => {
       if (ex.uid !== exUid) return ex;
-      targetMuscle = normalizeMuscleId(ex.muscle);
-      targetEx = ex;
-      return {
+      const last = lastExerciseLog[ex.exerciseId];
+      const fallbackRep = last?.reps ? String(last.reps) : parseDefaultRepFromRange(ex.repRange) || '10';
+      const fallbackWeight = last?.weight > 0 ? String(last.weight) : '';
+
+      const updatedEx = {
         ...ex,
         sets: ex.sets.map((s) => {
           if (s.id !== setId) return s;
           toggledToCompleted = !s.completed;
-          toggledSet = { ...s, completed: !s.completed };
+          const nextWeight = toggledToCompleted && s.weight === '' ? fallbackWeight : s.weight;
+          const nextReps = toggledToCompleted && s.reps === '' ? fallbackRep : s.reps;
+          toggledSet = { ...s, weight: nextWeight, reps: nextReps, completed: toggledToCompleted };
           return toggledSet;
         })
       };
+      targetEx = updatedEx;
+      return updatedEx;
     });
 
-    const goalsNotified = { ...(activeWorkout.goalsNotified || {}) };
-    const split = activeSplits.find((s) => s.id === activeWorkout.splitId);
-
-    if (toggledToCompleted && targetMuscle) {
-      const completedCount = nextExercises
-        .filter((e) => normalizeMuscleId(e.muscle) === targetMuscle)
-        .reduce((sum, e) => sum + e.sets.filter((s) => s.completed).length, 0);
-      const splitMuscle = split?.muscles?.find((m) => normalizeMuscleId(m.id) === targetMuscle);
-      const goal = Number(splitMuscle?.target) || muscleTargets[targetMuscle] || 12;
-
-      if (completedCount >= goal && !goalsNotified[targetMuscle]) {
-        goalsNotified[targetMuscle] = true;
-        pushToast(
-          `META BATIDA: ${MUSCLE_LABELS[targetMuscle] || targetMuscle}!`,
-          `${completedCount}/${goal} séries concluídas (+100 XP no final)`,
-          'emerald'
-        );
-      }
-
-      const w = parseFloat(toggledSet?.weight) || 0;
-      const prevPr = prs[targetEx.exerciseId]?.weight || 0;
-      if (w > 0 && w > prevPr) {
-        pushToast(`NOVO RECORDE (PR)!`, `${targetEx.name}: ${w} kg (+50 XP)`, 'orange');
-      }
-
-      if (autoStartRest) {
-        const isLarge = isLargeMuscle(targetMuscle);
-        const restDuration = isLarge ? profile.restLargeSec ?? 120 : profile.restSmallSec ?? 60;
-        startRestTimer(restDuration, isLarge ? 'Músculo Grande' : 'Músculo Pequeno');
-      }
-    }
+    const goalsNotified =
+      toggledToCompleted && targetEx
+        ? notifySessionMuscleGoalsAndRest(nextExercises, targetEx, [toggledSet])
+        : { ...(activeWorkout.goalsNotified || {}) };
 
     const updated = { ...activeWorkout, exercises: nextExercises, goalsNotified };
     setActiveWorkout(updated);
     persistState({ activeWorkout: updated });
   };
 
-  const finishWorkout = () => {
+  const completeExerciseSets = (exUid) => {
     if (!activeWorkout) return;
-    const split = activeSplits.find((s) => s.id === activeWorkout.splitId);
+    let becameDone = false;
+    let targetEx = null;
+    let completedSets = [];
+
+    const nextExercises = activeWorkout.exercises.map((ex) => {
+      if (ex.uid !== exUid) return ex;
+      const allDone = ex.sets.length > 0 && ex.sets.every((s) => s.completed);
+      becameDone = !allDone;
+      const last = lastExerciseLog[ex.exerciseId];
+      const fallbackRep = last?.reps ? String(last.reps) : parseDefaultRepFromRange(ex.repRange) || '10';
+      const fallbackWeight = last?.weight > 0 ? String(last.weight) : '';
+
+      const nextSets = ex.sets.map((s) => {
+        if (!becameDone) return { ...s, completed: false };
+        return {
+          ...s,
+          weight: s.weight === '' ? fallbackWeight : s.weight,
+          reps: s.reps === '' ? fallbackRep : s.reps,
+          completed: true
+        };
+      });
+      completedSets = becameDone ? nextSets : [];
+      targetEx = { ...ex, sets: nextSets };
+      return targetEx;
+    });
+
+    const goalsNotified =
+      becameDone && targetEx
+        ? notifySessionMuscleGoalsAndRest(nextExercises, targetEx, completedSets)
+        : { ...(activeWorkout.goalsNotified || {}) };
+
+    const updated = { ...activeWorkout, exercises: nextExercises, goalsNotified };
+    setActiveWorkout(updated);
+    persistState({ activeWorkout: updated });
+  };
+
+  const commitFinishWorkout = (exercisesInput, mode = 'complete') => {
+    if (!activeWorkout) return;
+    const exercisesList = exercisesInput || activeWorkout.exercises || [];
     const muscleSets = {};
     let totalSets = 0;
     let totalVolume = 0;
 
     const updatedPrs = { ...prs };
     const newPrsSession = [];
+    const completedExercises = [];
 
-    activeWorkout.exercises.forEach((ex) => {
-      const normMuscle = normalizeMuscleId(ex.muscle);
-      const doneSets = ex.sets.filter((s) => s.completed);
-      muscleSets[normMuscle] = (muscleSets[normMuscle] || 0) + doneSets.length;
+    exercisesList.forEach((ex) => {
+      const meta = getExerciseMeta(ex, allExercises);
+      const doneSets = (ex.sets || []).filter((s) => s.completed);
+      if (doneSets.length === 0) return;
+
       totalSets += doneSets.length;
+      meta.primarios.forEach((mId) => {
+        muscleSets[mId] = (muscleSets[mId] || 0) + doneSets.length;
+      });
 
       let maxWeightThisEx = 0;
       let repsAtMax = 0;
@@ -779,7 +948,7 @@ export default function App() {
             reps: repsAtMax,
             date: new Date().toISOString(),
             exerciseName: ex.name,
-            muscle: normMuscle
+            muscle: meta.muscle
           };
           newPrsSession.push({
             exerciseName: ex.name,
@@ -788,20 +957,32 @@ export default function App() {
           });
         }
       }
+
+      completedExercises.push({
+        ...ex,
+        muscle: meta.muscle,
+        primarios: meta.primarios,
+        secundarios: meta.secundarios,
+        tipo: meta.tipo
+      });
     });
 
-    if (totalSets === 0) {
+    if (totalSets === 0 && mode !== 'as_marked') {
       pushToast('Nenhuma série concluída', 'Marque pelo menos 1 série antes de finalizar.', 'orange');
       return;
     }
 
+    const plannedByMuscle = getPlannedMuscleTotals(exercisesList);
     const goalsHit = [];
-    (split?.muscles || []).forEach((m) => {
-      const id = normalizeMuscleId(m.id);
-      const target = Number(m.target) || muscleTargets[id] || 12;
-      if ((muscleSets[id] || 0) >= target) goalsHit.push(MUSCLE_LABELS[id] || id);
-    });
-    const allGoalsMet = (split?.muscles || []).length > 0 && goalsHit.length === split.muscles.length;
+    if (totalSets > 0) {
+      Object.entries(plannedByMuscle).forEach(([mId, target]) => {
+        if (target > 0 && (muscleSets[mId] || 0) >= target) {
+          goalsHit.push(MUSCLE_LABELS[mId] || mId);
+        }
+      });
+    }
+    const plannedKeys = Object.keys(plannedByMuscle);
+    const allGoalsMet = totalSets > 0 && plannedKeys.length > 0 && goalsHit.length === plannedKeys.length;
 
     const xpSets = totalSets * 10;
     const xpGoals = goalsHit.length * 100;
@@ -829,7 +1010,7 @@ export default function App() {
       allGoalsMet,
       newPrsCount: newPrsSession.length,
       xpGained: totalXpGained,
-      exercises: activeWorkout.exercises.filter((ex) => ex.sets.some((s) => s.completed))
+      exercises: completedExercises
     };
 
     const nextHistory = [completedRecord, ...history];
@@ -855,6 +1036,7 @@ export default function App() {
     setPrBreakCount(nextPrBreakCount);
     setUnlockedTrophies(nextUnlocked);
     setActiveWorkout(null);
+    setFinishChoiceModal(null);
     setRestRunning(false);
     setRestSeconds(0);
     setElapsedSeconds(0);
@@ -876,6 +1058,94 @@ export default function App() {
       prevLevel: getLevelInfo(xp).level,
       newLevel: getLevelInfo(nextXp).level
     });
+  };
+
+  const handleFinishClick = () => {
+    if (!activeWorkout) return;
+    const exercises = activeWorkout.exercises || [];
+    const totalSetsCount = exercises.reduce((sum, ex) => sum + (ex.sets?.length || 0), 0);
+    const doneSetsCount = exercises.reduce(
+      (sum, ex) => sum + (ex.sets || []).filter((s) => s.completed).length,
+      0
+    );
+    const pendingSetsCount = Math.max(0, totalSetsCount - doneSetsCount);
+
+    if (doneSetsCount > 0 && pendingSetsCount === 0) {
+      commitFinishWorkout(exercises, 'complete');
+      return;
+    }
+
+    setFinishChoiceModal({
+      totalSetsCount,
+      doneSetsCount,
+      pendingSetsCount
+    });
+  };
+
+  const handleCompleteRemainingAndFinish = () => {
+    if (!activeWorkout) return;
+    const completedExercises = (activeWorkout.exercises || []).map((ex) => {
+      const last = lastExerciseLog[ex.exerciseId];
+      const fallbackRep = last?.reps ? String(last.reps) : parseDefaultRepFromRange(ex.repRange) || '10';
+      const fallbackWeight = last?.weight > 0 ? String(last.weight) : '';
+      return {
+        ...ex,
+        sets: (ex.sets || []).map((s) =>
+          s.completed
+            ? s
+            : {
+                ...s,
+                weight: s.weight === '' ? fallbackWeight : s.weight,
+                reps: s.reps === '' ? fallbackRep : s.reps,
+                completed: true
+              }
+        )
+      };
+    });
+    commitFinishWorkout(completedExercises, 'complete_all');
+  };
+
+  const saveActiveWorkoutChangesToRoutine = () => {
+    if (!activeWorkout) return;
+    const targetSplit = activeSplits.find((s) => s.id === activeWorkout.splitId);
+    if (!targetSplit) return;
+
+    const nextPlanned = (activeWorkout.exercises || []).map((ex, idx) => {
+      const meta = getExerciseMeta(ex, allExercises);
+      return {
+        uid: `plan_${targetSplit.id}_${ex.exerciseId}_${idx}`,
+        exerciseId: ex.exerciseId,
+        name: ex.name,
+        muscle: meta.muscle,
+        primarios: meta.primarios,
+        secundarios: meta.secundarios,
+        tipo: meta.tipo,
+        sets: Math.min(10, Math.max(1, ex.sets?.length || 3)),
+        repRange: ex.repRange || '8-12'
+      };
+    });
+
+    const summary = calculateSplitMuscleSummary(nextPlanned, allExercises);
+    const updatedRoutine = normalizeRoutine(
+      {
+        ...routine,
+        splits: activeSplits.map((sp) =>
+          sp.id === targetSplit.id
+            ? {
+                ...sp,
+                exercises: nextPlanned,
+                muscles: summary.musclesList.map((m) => ({ id: m.id, target: m.sets }))
+              }
+            : sp
+        )
+      },
+      muscleTargets,
+      allExercises
+    );
+
+    setRoutine(updatedRoutine);
+    persistState({ routine: updatedRoutine });
+    pushToast('Ficha atualizada!', `${targetSplit.name} salvo com as alterações da sessão.`, 'emerald');
   };
 
   const cancelActiveWorkout = () => {
@@ -910,14 +1180,13 @@ export default function App() {
     });
   };
 
-  const saveAllSettings = ({ routine: nextRoutine, profile: nextProfile }) => {
-    const normalizedRoutine = normalizeRoutine(nextRoutine, muscleTargets);
-    const nextTargets = { ...muscleTargets };
-    normalizedRoutine.splits.forEach((sp) => {
-      sp.muscles.forEach((m) => {
-        nextTargets[m.id] = m.target;
-      });
-    });
+  const saveAllSettings = ({ routine: nextRoutine, profile: nextProfile, muscleTargets: nextTargetsInput }) => {
+    const normalizedRoutine = normalizeRoutine(nextRoutine, muscleTargets, allExercises);
+    const nextTargets = {
+      ...DEFAULT_TARGETS,
+      ...muscleTargets,
+      ...(nextTargetsInput || {})
+    };
 
     const finalProfile = { ...profile, ...nextProfile, profileV2Completed: true };
     setRoutine(normalizedRoutine);
@@ -933,14 +1202,18 @@ export default function App() {
     pushToast('Configurações salvas!', 'Sua ficha, metas e preferências foram atualizadas.', 'emerald');
   };
 
+  const handleToggleWeeklyGoals = () => {
+    const nextProfile = {
+      ...profile,
+      weeklyVolumeGoalsEnabled: !(profile.weeklyVolumeGoalsEnabled ?? true)
+    };
+    setProfile(nextProfile);
+    persistState({ profile: nextProfile });
+  };
+
   const handleCompleteOnboarding = ({ profile: nextProfile, routine: nextRoutine, openBuilder }) => {
-    const normalizedRoutine = normalizeRoutine(nextRoutine, muscleTargets);
-    const nextTargets = { ...muscleTargets };
-    normalizedRoutine.splits.forEach((sp) => {
-      sp.muscles.forEach((m) => {
-        nextTargets[m.id] = m.target;
-      });
-    });
+    const normalizedRoutine = normalizeRoutine(nextRoutine, muscleTargets, allExercises);
+    const nextTargets = { ...DEFAULT_TARGETS, ...muscleTargets };
 
     setProfile(nextProfile);
     setRoutine(normalizedRoutine);
@@ -957,7 +1230,7 @@ export default function App() {
       setSettingsInitialTab('ficha');
       setShowSettingsModal(true);
     } else {
-      pushToast('Perfil pronto!', 'Bem-vindo à FORJA V2.', 'orange');
+      pushToast('Perfil pronto!', 'Bem-vindo à FORJA.', 'orange');
     }
   };
 
@@ -1016,6 +1289,18 @@ export default function App() {
   const activeSplitObj = activeWorkout
     ? activeSplits.find((s) => s.id === activeWorkout.splitId)
     : null;
+
+  const hasSessionRoutineDiff = (() => {
+    if (!activeWorkout || !activeSplitObj || !Array.isArray(activeSplitObj.exercises)) return false;
+    const sessionExs = activeWorkout.exercises || [];
+    const planExs = activeSplitObj.exercises || [];
+    if (sessionExs.length !== planExs.length) return true;
+    return sessionExs.some(
+      (sEx, idx) =>
+        sEx.exerciseId !== planExs[idx].exerciseId ||
+        (sEx.sets?.length || 0) !== (Number(planExs[idx].sets) || 3)
+    );
+  })();
 
   const openSettingsTab = (tabName = 'ficha') => {
     setSettingsInitialTab(tabName);
@@ -1165,6 +1450,7 @@ export default function App() {
             unlockedCount={unlockedTrophies.length}
             totalTrophies={TROPHY_DEFINITIONS.length}
             routine={routine}
+            allExercises={allExercises}
             splitInsights={splitInsights}
             todayWater={todayWater}
             todayCardio={todayCardio}
@@ -1179,12 +1465,19 @@ export default function App() {
           <ActiveWorkoutView
             workout={activeWorkout}
             activeSplit={activeSplitObj}
+            allExercises={allExercises}
             elapsedSeconds={elapsedSeconds}
             prs={prs}
             lastExerciseLog={lastExerciseLog}
             exerciseNotes={exerciseNotes}
             profile={profile}
-            onOpenPicker={() => setShowExercisePicker(true)}
+            hasSessionRoutineDiff={hasSessionRoutineDiff}
+            onSaveChangesToRoutine={saveActiveWorkoutChangesToRoutine}
+            onOpenPicker={() => setPickerState({ mode: 'add' })}
+            onReplaceExercise={(targetUid, initialMuscle) =>
+              setPickerState({ mode: 'replace', targetUid, initialMuscle })
+            }
+            onCompleteExercise={completeExerciseSets}
             onAddSet={addSetToExercise}
             onUpdateSet={updateSetField}
             onToggleSet={toggleSetCompleted}
@@ -1194,7 +1487,7 @@ export default function App() {
             onOpenEvolution={(exerciseId, exerciseName) =>
               setEvolutionModalTarget({ exerciseId, exerciseName })
             }
-            onFinish={finishWorkout}
+            onFinish={handleFinishClick}
             onCancel={cancelActiveWorkout}
           />
         )}
@@ -1207,6 +1500,10 @@ export default function App() {
             allExercises={allExercises}
             prs={prs}
             exerciseNotes={exerciseNotes}
+            muscleTargets={muscleTargets}
+            weeklyVolumeGoalsEnabled={profile.weeklyVolumeGoalsEnabled ?? true}
+            onToggleWeeklyGoals={handleToggleWeeklyGoals}
+            onOpenWeeklyTargetsSettings={() => openSettingsTab('metas')}
             onRepeat={(w) => startWorkout(w.splitId, w.exercises, w.splitName)}
             onShareWorkout={(w) => setShareWorkoutRecord(w)}
             onDeleteWorkout={deleteHistoryItem}
@@ -1226,6 +1523,7 @@ export default function App() {
           <RecordsView
             prs={prs}
             lifetimeStats={lifetimeStats}
+            allExercises={allExercises}
             onOpenEvolution={(exerciseId, exerciseName) =>
               setEvolutionModalTarget({ exerciseId, exerciseName })
             }
@@ -1304,14 +1602,68 @@ export default function App() {
         />
       )}
 
-      {showExercisePicker && activeWorkout && (
+      {pickerState && activeWorkout && (
         <ExercisePickerModal
+          title={pickerState.mode === 'replace' ? 'Substituir Exercício' : 'Adicionar Exercício Extra'}
+          subtitle="Altera apenas esta sessão (você pode salvar na ficha se quiser)"
           activeSplit={activeSplitObj}
+          initialMuscle={pickerState.initialMuscle}
           allExercises={allExercises}
-          onSelect={addExerciseToWorkout}
-          onCreateCustom={createCustomExercise}
-          onClose={() => setShowExercisePicker(false)}
+          onSelect={(exercise) => {
+            if (pickerState.mode === 'replace' && pickerState.targetUid) {
+              replaceExerciseInWorkout(pickerState.targetUid, exercise);
+            } else {
+              addExerciseToWorkout(exercise);
+            }
+          }}
+          onCreateCustom={saveCustomExercise}
+          onClose={() => setPickerState(null)}
         />
+      )}
+
+      {finishChoiceModal && activeWorkout && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="forja-card rounded-3xl p-6 w-full max-w-sm shadow-2xl space-y-4 animate-forja-slide">
+            <div>
+              <h3 className="text-lg font-black text-white">Finalizar Treino</h3>
+              <p className="text-xs text-zinc-400 mt-1">
+                {finishChoiceModal.pendingSetsCount > 0
+                  ? `Você ainda tem ${finishChoiceModal.pendingSetsCount} série(s) sem check nesta sessão (${finishChoiceModal.doneSetsCount}/${finishChoiceModal.totalSetsCount} feitas).`
+                  : 'Nenhum exercício marcado na ficha ainda. Deseja registrar o tempo do treino?'}
+              </p>
+            </div>
+
+            <div className="space-y-2.5">
+              {finishChoiceModal.pendingSetsCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleCompleteRemainingAndFinish}
+                  className="w-full py-3.5 px-4 rounded-2xl forja-ember-btn text-zinc-950 font-black text-xs flex items-center justify-center gap-2 transition active:scale-[0.99]"
+                >
+                  <CheckCheck className="w-4 h-4 shrink-0" />
+                  <span>Marcar ficha restante como concluída e finalizar</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => commitFinishWorkout(activeWorkout.exercises, 'as_marked')}
+                className="w-full py-3 px-4 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-bold text-xs flex items-center justify-center gap-2 transition"
+              >
+                <Clock className="w-4 h-4 shrink-0" />
+                <span>Finalizar só com o que marquei / tempo de treino</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setFinishChoiceModal(null)}
+                className="w-full py-2.5 rounded-xl forja-surface hover:bg-zinc-800 text-zinc-300 font-semibold text-xs transition"
+              >
+                Continuar treinando
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {showCardioModal && (
@@ -1327,9 +1679,12 @@ export default function App() {
           initialTab={settingsInitialTab}
           routine={routine}
           profile={profile}
+          muscleTargets={muscleTargets}
+          allExercises={allExercises}
           autoStartRest={autoStartRest}
           soundEnabled={soundEnabled}
           user={user}
+          onCreateCustomExercise={saveCustomExercise}
           onToggleAutoRest={() => setAutoStartRest((v) => !v)}
           onToggleSound={() => setSoundEnabled((v) => !v)}
           onSave={saveAllSettings}

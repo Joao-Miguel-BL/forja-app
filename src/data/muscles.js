@@ -27,9 +27,38 @@ export const MUSCLE_LABELS = {
 
 export const DEFAULT_TARGETS = Object.fromEntries(MUSCLE_GROUPS.map((m) => [m.id, m.defaultTarget]));
 
+const MUSCLE_ALIASES = {
+  ombro: 'ombros',
+  ombros: 'ombros',
+  peito: 'peito',
+  peitoral: 'peito',
+  costas: 'costas',
+  dorsal: 'costas',
+  trapezio: 'trapezio',
+  trap: 'trapezio',
+  biceps: 'biceps',
+  triceps: 'triceps',
+  antebraco: 'antebraco',
+  quadriceps: 'quadriceps',
+  quad: 'quadriceps',
+  posterior: 'posterior',
+  posteriores: 'posterior',
+  isquiotibiais: 'posterior',
+  gluteo: 'gluteos',
+  gluteos: 'gluteos',
+  panturrilha: 'panturrilha',
+  abdomen: 'abdomen',
+  abdominal: 'abdomen'
+};
+
 export function normalizeMuscleId(id) {
-  if (id === 'ombro') return 'ombros';
-  return id;
+  if (!id || typeof id !== 'string') return id;
+  const cleaned = id
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  return MUSCLE_ALIASES[cleaned] || id;
 }
 
 export function isLargeMuscle(id) {

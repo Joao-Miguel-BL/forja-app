@@ -9,12 +9,15 @@ import {
   Minus,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Target,
   User,
   Volume2,
   X,
   Zap
 } from 'lucide-react';
 import { DEFAULT_PROFILE } from '../data/gamification';
+import { DEFAULT_TARGETS, MUSCLE_GROUPS } from '../data/muscles';
 import { generateRecommendedRoutine, normalizeRoutine } from '../data/routines';
 import { RoutineBuilder } from './RoutineBuilder';
 
@@ -22,9 +25,12 @@ export function SettingsModal({
   initialTab = 'ficha',
   routine,
   profile,
+  muscleTargets,
+  allExercises = [],
   autoStartRest,
   soundEnabled,
   user,
+  onCreateCustomExercise,
   onToggleAutoRest,
   onToggleSound,
   onSave,
@@ -32,8 +38,13 @@ export function SettingsModal({
   onClose
 }) {
   const [tab, setTab] = useState(initialTab);
-  const [draftRoutine, setDraftRoutine] = useState(() => normalizeRoutine(routine));
+  const [draftRoutine, setDraftRoutine] = useState(() =>
+    normalizeRoutine(routine, muscleTargets, allExercises)
+  );
   const [draftProfile, setDraftProfile] = useState({ ...DEFAULT_PROFILE, ...profile });
+  const [draftTargets, setDraftTargets] = useState({ ...DEFAULT_TARGETS, ...muscleTargets });
+
+  const goalsEnabled = draftProfile.weeklyVolumeGoalsEnabled ?? true;
 
   const baseWater = Math.round((Number(draftProfile.weightKg) || 80) * 35);
   const activeWater = Math.round((Number(draftProfile.weightKg) || 80) * 40);
@@ -49,6 +60,13 @@ export function SettingsModal({
     setTab('ficha');
   };
 
+  const adjustTarget = (muscleId, delta) => {
+    setDraftTargets((prev) => ({
+      ...prev,
+      [muscleId]: Math.min(30, Math.max(4, (Number(prev[muscleId]) || 12) + delta))
+    }));
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="forja-card rounded-t-3xl sm:rounded-3xl w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl animate-forja-slide">
@@ -56,19 +74,24 @@ export function SettingsModal({
         <div className="p-4 sm:p-5 border-b border-white/[0.08] flex items-center justify-between">
           <div>
             <h3 className="text-lg font-black text-white">Configurações & Ficha</h3>
-            <p className="text-xs text-zinc-400">Personalize sua ficha, metas, descanso e conta</p>
+            <p className="text-xs text-zinc-400">Personalize sua ficha, metas semanais, descanso e conta</p>
           </div>
-          <button onClick={onClose} className="p-2 rounded-xl forja-surface text-zinc-400 hover:text-white">
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-xl forja-surface text-zinc-400 hover:text-white"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Abas */}
         <div className="px-4 sm:px-5 pt-3">
-          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[#070709] border border-white/[0.08]">
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-[#070709] border border-white/[0.08]">
             {[
-              { id: 'ficha', label: 'Minha Ficha', icon: Layers },
-              { id: 'perfil', label: 'Meu Perfil', icon: User },
+              { id: 'ficha', label: 'Ficha', icon: Layers },
+              { id: 'metas', label: 'Metas', icon: Target },
+              { id: 'perfil', label: 'Perfil', icon: User },
               { id: 'descanso', label: 'Descanso', icon: Clock }
             ].map((t) => {
               const Icon = t.icon;
@@ -78,12 +101,12 @@ export function SettingsModal({
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
-                  className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                  className={`py-2 px-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition ${
                     active ? 'bg-orange-500 text-zinc-950' : 'text-zinc-400 hover:text-white'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
-                  {t.label}
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{t.label}</span>
                 </button>
               );
             })}
@@ -92,7 +115,101 @@ export function SettingsModal({
 
         {/* Conteúdo */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
-          {tab === 'ficha' && <RoutineBuilder routine={draftRoutine} onChange={setDraftRoutine} />}
+          {tab === 'ficha' && (
+            <RoutineBuilder
+              routine={draftRoutine}
+              allExercises={allExercises}
+              onChange={setDraftRoutine}
+              onCreateCustomExercise={onCreateCustomExercise}
+            />
+          )}
+
+          {tab === 'metas' && (
+            <div className="space-y-4">
+              <div className="forja-surface rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-sm font-black text-white">Metas Semanais por Músculo</h4>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">
+                      Opcional. Compara seu volume semanal (apenas séries de músculos primários) com suas metas.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraftProfile((p) => ({
+                        ...p,
+                        weeklyVolumeGoalsEnabled: !(p.weeklyVolumeGoalsEnabled ?? true)
+                      }))
+                    }
+                    className={`px-3 py-1.5 rounded-full text-xs font-black shrink-0 transition ${
+                      goalsEnabled
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-zinc-800 text-zinc-400 border border-white/10'
+                    }`}
+                  >
+                    {goalsEnabled ? 'ATIVADO' : 'DESATIVADO'}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">
+                  <span className="text-[11px] text-zinc-400">
+                    Sugestão: 12–16 séries/sem (grandes) e 8–12 (pequenos).
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDraftTargets({ ...DEFAULT_TARGETS })}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-orange-400 hover:text-orange-300 shrink-0"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Padrão
+                  </button>
+                </div>
+              </div>
+
+              <div className={`space-y-4 transition ${goalsEnabled ? 'opacity-100' : 'opacity-45 pointer-events-none'}`}>
+                {['grande', 'pequeno'].map((sizeGroup) => (
+                  <div key={sizeGroup} className="space-y-2">
+                    <h5 className="text-xs font-black uppercase tracking-wider text-orange-400">
+                      {sizeGroup === 'grande' ? 'Músculos Grandes (12–16 séries/sem)' : 'Músculos Pequenos (8–12 séries/sem)'}
+                    </h5>
+                    <div className="space-y-1.5">
+                      {MUSCLE_GROUPS.filter((m) => m.size === sizeGroup).map((m) => (
+                        <div
+                          key={m.id}
+                          className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl forja-surface"
+                        >
+                          <div>
+                            <p className="text-xs font-extrabold text-white">{m.name}</p>
+                            <p className="text-[10px] text-zinc-500">Sugerido: {m.defaultTarget} séries/sem</p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => adjustTarget(m.id, -1)}
+                              className="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white flex items-center justify-center"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="w-10 text-center font-black text-sm text-orange-400 tabular-nums">
+                              {draftTargets[m.id] ?? m.defaultTarget}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => adjustTarget(m.id, 1)}
+                              className="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white flex items-center justify-center"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {tab === 'perfil' && (
             <div className="space-y-5">
@@ -318,7 +435,7 @@ export function SettingsModal({
                   Tempos Padrão de Descanso Automático
                 </h4>
                 <p className="text-xs text-zinc-400">
-                  Ao concluir uma série, o cronômetro inicia com o tempo correspondente ao grupo muscular do exercício.
+                  Ao concluir uma série, o cronômetro inicia com o tempo correspondente ao primeiro músculo principal do exercício.
                 </p>
               </div>
 
@@ -452,7 +569,13 @@ export function SettingsModal({
           </button>
           <button
             type="button"
-            onClick={() => onSave({ routine: draftRoutine, profile: draftProfile })}
+            onClick={() =>
+              onSave({
+                routine: draftRoutine,
+                profile: draftProfile,
+                muscleTargets: draftTargets
+              })
+            }
             className="flex-1 py-3 rounded-xl forja-ember-btn text-zinc-950 font-black text-sm transition active:scale-[0.99]"
           >
             Salvar Configurações

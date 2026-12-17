@@ -1,25 +1,30 @@
 import React, { useMemo, useState } from 'react';
 import { Droplets, HeartPulse, Medal, Search, TrendingUp } from 'lucide-react';
-import { MUSCLE_GROUPS, MUSCLE_LABELS, normalizeMuscleId } from '../data/muscles';
+import { getExerciseMeta } from '../data/exercises';
+import { MUSCLE_GROUPS, MUSCLE_LABELS } from '../data/muscles';
 
-export function RecordsView({ prs, lifetimeStats, onOpenEvolution }) {
+export function RecordsView({ prs, lifetimeStats, allExercises = [], onOpenEvolution }) {
   const [filterMuscle, setFilterMuscle] = useState('todos');
   const [search, setSearch] = useState('');
 
   const list = useMemo(() => {
     return Object.entries(prs)
-      .map(([id, data]) => ({
-        id,
-        ...data,
-        normMuscle: normalizeMuscleId(data.muscle)
-      }))
+      .map(([id, data]) => {
+        const meta = getExerciseMeta({ ...data, exerciseId: id }, allExercises);
+        return {
+          id,
+          ...data,
+          normMuscle: meta.muscle,
+          primarios: meta.primarios
+        };
+      })
       .filter((item) => {
-        if (filterMuscle !== 'todos' && item.normMuscle !== filterMuscle) return false;
+        if (filterMuscle !== 'todos' && !item.primarios.includes(filterMuscle)) return false;
         if (search && !item.exerciseName.toLowerCase().includes(search.toLowerCase())) return false;
         return true;
       })
       .sort((a, b) => b.weight - a.weight);
-  }, [prs, filterMuscle, search]);
+  }, [prs, filterMuscle, search, allExercises]);
 
   return (
     <div className="space-y-4">
@@ -110,7 +115,7 @@ export function RecordsView({ prs, lifetimeStats, onOpenEvolution }) {
             >
               <div className="min-w-0">
                 <span className="text-[10px] font-black uppercase tracking-wider text-orange-400">
-                  {MUSCLE_LABELS[item.normMuscle] || item.normMuscle}
+                  {item.primarios.map((m) => MUSCLE_LABELS[m] || m).join(' • ')}
                 </span>
                 <h3 className="text-sm font-extrabold text-white truncate">{item.exerciseName}</h3>
                 <p className="text-[11px] text-zinc-500 mt-0.5 flex items-center gap-1">

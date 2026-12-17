@@ -1,6 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowLeftRight,
+  BookmarkCheck,
   Check,
+  CheckCheck,
   Clock,
   Crown,
   Dumbbell,
@@ -11,18 +14,24 @@ import {
   TrendingUp,
   X
 } from 'lucide-react';
-import { MUSCLE_LABELS, isLargeMuscle, normalizeMuscleId } from '../data/muscles';
-import { formatDuration } from '../utils/helpers';
+import { getExerciseMeta } from '../data/exercises';
+import { MUSCLE_LABELS, isLargeMuscle } from '../data/muscles';
+import { formatDuration, parseDefaultRepFromRange } from '../utils/helpers';
 
 export function ActiveWorkoutView({
   workout,
   activeSplit,
+  allExercises = [],
   elapsedSeconds,
   prs,
   lastExerciseLog,
   exerciseNotes,
   profile,
+  hasSessionRoutineDiff = false,
+  onSaveChangesToRoutine,
   onOpenPicker,
+  onReplaceExercise,
+  onCompleteExercise,
   onAddSet,
   onUpdateSet,
   onToggleSet,
@@ -39,37 +48,59 @@ export function ActiveWorkoutView({
   const restLargeSec = profile?.restLargeSec ?? 120;
   const restSmallSec = profile?.restSmallSec ?? 60;
 
+  const sessionTotals = useMemo(() => {
+    const exercises = workout.exercises || [];
+    const totalSets = exercises.reduce((sum, ex) => sum + (ex.sets?.length || 0), 0);
+    const doneSets = exercises.reduce(
+      (sum, ex) => sum + (ex.sets || []).filter((s) => s.completed).length,
+      0
+    );
+    const doneExercises = exercises.filter(
+      (ex) => (ex.sets?.length || 0) > 0 && ex.sets.every((s) => s.completed)
+    ).length;
+    return { totalSets, doneSets, totalExercises: exercises.length, doneExercises };
+  }, [workout.exercises]);
+
   const muscleProgress = useMemo(() => {
     const map = new Map();
-    (activeSplit?.muscles || []).forEach((m) => {
-      const id = normalizeMuscleId(m.id);
-      map.set(id, {
-        id,
-        name: MUSCLE_LABELS[id] || id,
-        target: Number(m.target) || 12
+
+    // Soma planejado e feito por cada músculo PRIMÁRIO dos exercícios na sessão
+    (workout.exercises || []).forEach((ex) => {
+      const meta = getExerciseMeta(ex, allExercises);
+      const exTotalSets = ex.sets?.length || 0;
+      const exDoneSets = (ex.sets || []).filter((s) => s.completed).length;
+
+      meta.primarios.forEach((mId) => {
+        const entry = map.get(mId) || {
+          id: mId,
+          name: MUSCLE_LABELS[mId] || mId,
+          target: 0,
+          done: 0
+        };
+        entry.target += exTotalSets;
+        entry.done += exDoneSets;
+        map.set(mId, entry);
       });
     });
 
-    // Inclui também músculos de exercícios adicionados livremente fora da ficha
-    (workout.exercises || []).forEach((ex) => {
-      const id = normalizeMuscleId(ex.muscle);
-      if (!map.has(id)) {
-        map.set(id, {
-          id,
-          name: MUSCLE_LABELS[id] || id,
-          target: 12
+    // Se ainda não houver exercícios, exibe resumo da ficha se disponível
+    if (map.size === 0 && activeSplit?.muscles?.length) {
+      activeSplit.muscles.forEach((m) => {
+        map.set(m.id, {
+          id: m.id,
+          name: MUSCLE_LABELS[m.id] || m.id,
+          target: Number(m.target) || 0,
+          done: 0
         });
-      }
-    });
+      });
+    }
 
     return [...map.values()].map((m) => {
-      const done = workout.exercises
-        .filter((ex) => normalizeMuscleId(ex.muscle) === m.id)
-        .reduce((sum, ex) => sum + ex.sets.filter((s) => s.completed).length, 0);
-      const pct = Math.min(100, Math.round((done / m.target) * 100));
-      return { ...m, done, pct, hit: done >= m.target };
+      const denom = Math.max(1, m.target);
+      const pct = Math.min(100, Math.round((m.done / denom) * 100));
+      return { ...m, pct, hit: m.target > 0 && m.done >= m.target };
     });
-  }, [workout.exercises, activeSplit]);
+  }, [workout.exercises, activeSplit, allExercises]);
 
   const startEditingNote = (exerciseId) => {
     setEditingNoteExId(exerciseId);
@@ -85,25 +116,35 @@ export function ActiveWorkoutView({
     <div className="space-y-4 pb-28">
       {/* CABEÇALHO FIXO COM BARRAS DE PROGRESSO */}
       <div className="sticky top-14 z-20 -mx-4 px-4 py-3 bg-[#070709]/95 backdrop-blur-xl border-b border-white/[0.08] shadow-lg">
-        <div className="flex items-center justify-between mb-2.5">
-          <div>
+        <div className="flex items-center justify-between gap-2 mb-2.5">
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-orange-500 animate-pulse" />
-              <h2 className="font-black text-base text-white">{workout.splitName}</h2>
+              <span className="w-2 h-2 rounded-full bg-orange-500 animate-pulse shrink-0" />
+              <h2 className="font-black text-base text-white truncate">{workout.splitName}</h2>
             </div>
-            <p className="text-xs text-zinc-400 flex items-center gap-1 mt-0.5 tabular-nums font-semibold">
-              <Clock className="w-3 h-3 text-orange-400" />
-              {formatDuration(elapsedSeconds)}
+            <p className="text-xs text-zinc-400 flex items-center gap-2 mt-0.5 tabular-nums font-semibold">
+              <span className="inline-flex items-center gap-1">
+                <Clock className="w-3 h-3 text-orange-400" />
+                {formatDuration(elapsedSeconds)}
+              </span>
+              {sessionTotals.totalExercises > 0 && (
+                <span className="text-zinc-500">
+                  • {sessionTotals.doneSets}/{sessionTotals.totalSets} séries ({sessionTotals.doneExercises}/
+                  {sessionTotals.totalExercises} ex.)
+                </span>
+              )}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
+              type="button"
               onClick={onCancel}
               className="px-3 py-2 rounded-xl forja-surface hover:bg-zinc-800 text-xs font-bold text-zinc-400"
             >
               Cancelar
             </button>
             <button
+              type="button"
               onClick={onFinish}
               className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-black shadow-md shadow-emerald-500/20"
             >
@@ -127,7 +168,7 @@ export function ActiveWorkoutView({
                   <span className="font-bold text-zinc-200 truncate">{mp.name}</span>
                   {mp.hit ? (
                     <span className="text-[10px] font-black text-emerald-400 tracking-wide shrink-0">
-                      META BATIDA!
+                      CONCLUÍDO!
                     </span>
                   ) : (
                     <span className="font-bold text-zinc-400 tabular-nums shrink-0">
@@ -147,6 +188,22 @@ export function ActiveWorkoutView({
             ))}
           </div>
         )}
+
+        {hasSessionRoutineDiff && activeSplit && onSaveChangesToRoutine && (
+          <div className="mt-2.5 px-3 py-2 rounded-xl bg-orange-950/35 border border-orange-500/35 flex items-center justify-between gap-2">
+            <span className="text-[11px] text-orange-200 font-semibold">
+              Alterações feitas apenas nesta sessão.
+            </span>
+            <button
+              type="button"
+              onClick={onSaveChangesToRoutine}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-orange-500 hover:bg-orange-400 text-zinc-950 text-[11px] font-black shrink-0 transition"
+            >
+              <BookmarkCheck className="w-3.5 h-3.5" />
+              Salvar mudança na ficha
+            </button>
+          </div>
+        )}
       </div>
 
       {/* EXERCÍCIOS */}
@@ -155,9 +212,10 @@ export function ActiveWorkoutView({
           <Dumbbell className="w-10 h-10 text-zinc-600 mx-auto mb-3" />
           <h3 className="text-base font-bold text-zinc-200">Nenhum exercício adicionado ainda</h3>
           <p className="text-xs text-zinc-500 mt-1 max-w-xs mx-auto">
-            Escolha exercícios dos seus 12 grupos musculares e acompanhe séries, notas e descanso automático.
+            Escolha exercícios dos seus 12 grupos musculares ou acompanhe o cronômetro geral acima.
           </p>
           <button
+            type="button"
             onClick={onOpenPicker}
             className="mt-5 inline-flex items-center gap-2 px-5 py-3.5 rounded-2xl forja-ember-btn text-zinc-950 font-black text-sm transition"
           >
@@ -168,28 +226,66 @@ export function ActiveWorkoutView({
       ) : (
         <div className="space-y-4">
           {workout.exercises.map((ex) => {
-            const normMuscle = normalizeMuscleId(ex.muscle);
-            const isLarge = isLargeMuscle(normMuscle);
+            const meta = getExerciseMeta(ex, allExercises);
+            const firstPrimary = meta.primarios[0];
+            const isLarge = isLargeMuscle(firstPrimary);
             const restHint = isLarge ? restLargeSec : restSmallSec;
             const pr = prs[ex.exerciseId];
             const last = lastExerciseLog[ex.exerciseId];
             const doneCount = ex.sets.filter((s) => s.completed).length;
+            const allDone = ex.sets.length > 0 && doneCount === ex.sets.length;
             const savedNote = exerciseNotes[ex.exerciseId] || '';
             const isEditingNote = editingNoteExId === ex.exerciseId;
+            const repFallback =
+              last?.reps ? String(last.reps) : parseDefaultRepFromRange(ex.repRange) || '10';
+            const weightFallback = last?.weight ? String(last.weight) : '0';
 
             return (
-              <div key={ex.uid} className="forja-card rounded-3xl p-4 shadow-md">
-                <div className="flex items-start justify-between gap-2 mb-3">
+              <div
+                key={ex.uid}
+                className={`forja-card rounded-3xl p-4 shadow-md transition ${
+                  allDone ? 'border-emerald-500/40' : ''
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2 mb-2.5">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md forja-surface text-orange-400">
-                        {MUSCLE_LABELS[normMuscle] || normMuscle}
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {meta.primarios.map((pId) => (
+                        <span
+                          key={pId}
+                          className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md forja-surface text-orange-400"
+                        >
+                          {MUSCLE_LABELS[pId] || pId}
+                        </span>
+                      ))}
+                      <span
+                        className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-md border ${
+                          meta.tipo === 'composto'
+                            ? 'bg-orange-500/10 border-orange-500/30 text-orange-300'
+                            : 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300'
+                        }`}
+                      >
+                        {meta.tipo === 'composto' ? 'Composto' : 'Isolado'}
                       </span>
+                      {ex.repRange && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-white/[0.04] text-zinc-300 tabular-nums">
+                          Alvo: {ex.repRange} reps
+                        </span>
+                      )}
                       <span className="text-[10px] font-bold text-zinc-500 tabular-nums">
                         {doneCount}/{ex.sets.length} séries • Desc. {restHint}s
                       </span>
                     </div>
-                    <h3 className="text-base font-black text-white mt-1 leading-snug">{ex.name}</h3>
+
+                    <h3 className="text-base font-black text-white mt-1.5 leading-snug">{ex.name}</h3>
+
+                    {meta.secundarios.length > 0 && (
+                      <p className="text-[11px] text-zinc-500 mt-0.5">
+                        Auxiliares:{' '}
+                        {meta.secundarios.map((sId) => MUSCLE_LABELS[sId] || sId).join(', ')}
+                      </p>
+                    )}
+
                     {(pr || last) && (
                       <div className="flex flex-wrap items-center gap-3 mt-1 text-[11px] tabular-nums">
                         {pr && (
@@ -200,7 +296,7 @@ export function ActiveWorkoutView({
                         )}
                         {last && (
                           <span className="text-zinc-400 font-medium">
-                            Último: {last.weight}kg × {last.reps}
+                            Último: {last.weight > 0 ? `${last.weight}kg` : 'Peso corporal'} × {last.reps}
                           </span>
                         )}
                       </div>
@@ -216,6 +312,16 @@ export function ActiveWorkoutView({
                     >
                       <TrendingUp className="w-4 h-4" />
                     </button>
+                    {onReplaceExercise && (
+                      <button
+                        type="button"
+                        onClick={() => onReplaceExercise(ex.uid, firstPrimary)}
+                        className="p-2 rounded-xl forja-surface text-zinc-400 hover:text-orange-400 transition"
+                        title="Substituir exercício nesta sessão"
+                      >
+                        <ArrowLeftRight className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onRemoveExercise(ex.uid)}
@@ -226,6 +332,22 @@ export function ActiveWorkoutView({
                     </button>
                   </div>
                 </div>
+
+                {/* BOTÃO RÁPIDO 1 TOQUE: CONCLUIR EXERCÍCIO */}
+                {onCompleteExercise && (
+                  <button
+                    type="button"
+                    onClick={() => onCompleteExercise(ex.uid)}
+                    className={`mb-3 w-full py-2.5 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 border transition active:scale-[0.99] ${
+                      allDone
+                        ? 'bg-emerald-500/20 border-emerald-500/45 text-emerald-300'
+                        : 'bg-orange-500/12 hover:bg-orange-500/20 border-orange-500/35 text-orange-300'
+                    }`}
+                  >
+                    <CheckCheck className="w-4 h-4" />
+                    {allDone ? 'Exercício concluído ✓ (toque para desfazer)' : 'Concluir exercício (1 toque)'}
+                  </button>
+                )}
 
                 {/* OBSERVAÇÃO RÁPIDA POR EXERCÍCIO (BLOCO 8) */}
                 <div className="mb-3">
@@ -304,6 +426,7 @@ export function ActiveWorkoutView({
                         <span className="text-xs font-extrabold text-zinc-400 tabular-nums">{idx + 1}</span>
                         {ex.sets.length > 1 && (
                           <button
+                            type="button"
                             onClick={() => onRemoveSet(ex.uid, s.id)}
                             className="text-zinc-600 hover:text-rose-400 p-0.5"
                           >
@@ -316,10 +439,10 @@ export function ActiveWorkoutView({
                         <input
                           type="number"
                           inputMode="decimal"
-                          placeholder="0"
+                          placeholder={weightFallback}
                           value={s.weight}
                           onChange={(e) => onUpdateSet(ex.uid, s.id, 'weight', e.target.value)}
-                          className="w-full h-12 rounded-xl bg-[#070709] border border-white/10 focus:border-orange-500 focus:outline-none text-center font-black text-base text-white tabular-nums"
+                          className="w-full h-12 rounded-xl bg-[#070709] border border-white/10 focus:border-orange-500 focus:outline-none text-center font-black text-base text-white placeholder:text-zinc-600 tabular-nums"
                         />
                       </div>
 
@@ -327,15 +450,16 @@ export function ActiveWorkoutView({
                         <input
                           type="number"
                           inputMode="numeric"
-                          placeholder="10"
+                          placeholder={repFallback}
                           value={s.reps}
                           onChange={(e) => onUpdateSet(ex.uid, s.id, 'reps', e.target.value)}
-                          className="w-full h-12 rounded-xl bg-[#070709] border border-white/10 focus:border-orange-500 focus:outline-none text-center font-black text-base text-white tabular-nums"
+                          className="w-full h-12 rounded-xl bg-[#070709] border border-white/10 focus:border-orange-500 focus:outline-none text-center font-black text-base text-white placeholder:text-zinc-600 tabular-nums"
                         />
                       </div>
 
                       <div className="col-span-3 flex justify-center">
                         <button
+                          type="button"
                           onClick={() => onToggleSet(ex.uid, s.id)}
                           className={`w-full h-12 rounded-xl flex items-center justify-center font-bold transition active:scale-95 ${
                             s.completed
@@ -351,6 +475,7 @@ export function ActiveWorkoutView({
                 </div>
 
                 <button
+                  type="button"
                   onClick={() => onAddSet(ex.uid)}
                   className="mt-3 w-full py-2.5 rounded-xl forja-surface hover:bg-zinc-800 text-xs font-bold text-zinc-200 flex items-center justify-center gap-1.5 transition"
                 >
@@ -364,11 +489,12 @@ export function ActiveWorkoutView({
       )}
 
       <button
+        type="button"
         onClick={onOpenPicker}
         className="w-full py-4 rounded-2xl forja-card border-dashed border-orange-500/45 hover:border-orange-500 text-orange-400 font-black text-sm flex items-center justify-center gap-2 transition"
       >
         <Plus className="w-5 h-5" />
-        Adicionar Exercício
+        Adicionar Exercício Extra
       </button>
     </div>
   );

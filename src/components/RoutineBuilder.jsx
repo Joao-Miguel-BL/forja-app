@@ -2,37 +2,55 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
+  ArrowLeftRight,
   ArrowUp,
   Calendar,
   ChevronDown,
   ChevronUp,
+  Copy,
+  Dumbbell,
   Minus,
   Plus,
   RefreshCw,
   Sparkles,
   Trash2
 } from 'lucide-react';
-import { MUSCLE_GROUPS, MUSCLE_MAP, WEEKDAYS } from '../data/muscles';
+import { getExerciseMeta } from '../data/exercises';
+import { MUSCLE_LABELS, WEEKDAYS } from '../data/muscles';
 import {
   ROUTINE_TEMPLATE_OPTIONS,
   buildTemplateRoutine,
+  calculateSplitMuscleSummary,
   getRoutineWarnings,
   getSynergySuggestions,
   relabelSplits
 } from '../data/routines';
+import { ExercisePickerModal } from './ExercisePickerModal';
 
-export function RoutineBuilder({ routine, onChange }) {
+export function RoutineBuilder({ routine, allExercises = [], onChange, onCreateCustomExercise }) {
   const splits = useMemo(() => routine?.splits || [], [routine?.splits]);
   const scheduleMode = routine?.scheduleMode === 'weekdays' ? 'weekdays' : 'cycle';
   const [expandedSplitId, setExpandedSplitId] = useState(splits[0]?.id || null);
+  const [pickerContext, setPickerContext] = useState(null); // { mode: 'add' | 'replace', splitId, replaceUid?, initialMuscle? }
 
-  const warnings = useMemo(() => getRoutineWarnings(splits, scheduleMode), [splits, scheduleMode]);
+  const warnings = useMemo(
+    () => getRoutineWarnings(splits, scheduleMode, allExercises),
+    [splits, scheduleMode, allExercises]
+  );
 
   const updateSplits = (nextSplits) => {
+    const synced = nextSplits.map((sp) => {
+      const summary = calculateSplitMuscleSummary(sp.exercises || [], allExercises);
+      return {
+        ...sp,
+        muscles: summary.musclesList.map((m) => ({ id: m.id, target: m.sets }))
+      };
+    });
+
     onChange({
       ...routine,
       scheduleMode,
-      splits: relabelSplits(nextSplits)
+      splits: relabelSplits(synced)
     });
   };
 
@@ -52,10 +70,34 @@ export function RoutineBuilder({ routine, onChange }) {
         code: 'A',
         name: `Treino ${splits.length + 1}`,
         weekdays: [],
+        exercises: [],
         muscles: []
       }
     ]);
     onChange({ ...routine, scheduleMode, splits: next });
+    setExpandedSplitId(newId);
+  };
+
+  const duplicateSplit = (splitIndex) => {
+    if (splits.length >= 7) return;
+    const source = splits[splitIndex];
+    if (!source) return;
+    const newId = `split_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+    const clonedExercises = (source.exercises || []).map((ex, idx) => ({
+      ...ex,
+      uid: `plan_${newId}_${ex.exerciseId}_${idx}_${Math.random().toString(36).slice(2, 5)}`
+    }));
+    const copy = {
+      ...source,
+      id: newId,
+      name: `${source.name || `Treino ${source.code}`} (Cópia)`,
+      weekdays: [...(source.weekdays || [])],
+      exercises: clonedExercises,
+      muscles: (source.muscles || []).map((m) => ({ ...m }))
+    };
+    const next = [...splits];
+    next.splice(splitIndex + 1, 0, copy);
+    updateSplits(next);
     setExpandedSplitId(newId);
   };
 
@@ -81,36 +123,87 @@ export function RoutineBuilder({ routine, onChange }) {
     updateSplits(splits.map((s) => (s.id === splitId ? { ...s, ...patch } : s)));
   };
 
-  const toggleMuscleInSplit = (split, muscleId) => {
-    const exists = split.muscles.some((m) => m.id === muscleId);
-    const nextMuscles = exists
-      ? split.muscles.filter((m) => m.id !== muscleId)
-      : [...split.muscles, { id: muscleId, target: MUSCLE_MAP[muscleId]?.defaultTarget || 12 }];
-    updateSplitField(split.id, { muscles: nextMuscles });
-  };
-
-  const addSynergyMuscle = (split, muscleId) => {
-    if (split.muscles.some((m) => m.id === muscleId)) return;
-    updateSplitField(split.id, {
-      muscles: [...split.muscles, { id: muscleId, target: MUSCLE_MAP[muscleId]?.defaultTarget || 12 }]
-    });
-  };
-
-  const adjustMuscleTarget = (split, muscleId, delta) => {
-    updateSplitField(split.id, {
-      muscles: split.muscles.map((m) =>
-        m.id === muscleId
-          ? { ...m, target: Math.min(30, Math.max(4, (Number(m.target) || 12) + delta)) }
-          : m
-      )
-    });
-  };
-
   const toggleWeekdayInSplit = (split, wdId) => {
     const curr = split.weekdays || [];
     const next = curr.includes(wdId) ? curr.filter((d) => d !== wdId) : [...curr, wdId];
     updateSplitField(split.id, { weekdays: next });
   };
+
+  const handleSelectExerciseFromPicker = (exercise) => {
+    if (!pickerContext) return;
+    const targetSplit = splits.find((s) => s.id === pickerContext.splitId);
+    if (!targetSplit) return;
+
+    const meta = getExerciseMeta(exercise, allExercises);
+    const currExercises = targetSplit.exercises || [];
+
+    if (pickerContext.mode === 'replace' && pickerContext.replaceUid) {
+      const nextExercises = currExercises.map((item) =>
+        item.uid === pickerContext.replaceUid
+          ? {
+              ...item,
+              exerciseId: exercise.id,
+              name: exercise.name,
+              muscle: meta.muscle,
+              primarios: meta.primarios,
+              secundarios: meta.secundarios,
+              tipo: meta.tipo
+            }
+          : item
+      );
+      updateSplitField(targetSplit.id, { exercises: nextExercises });
+    } else {
+      const newEx = {
+        uid: `plan_${targetSplit.id}_${exercise.id}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        exerciseId: exercise.id,
+        name: exercise.name,
+        muscle: meta.muscle,
+        primarios: meta.primarios,
+        secundarios: meta.secundarios,
+        tipo: meta.tipo,
+        sets: 3,
+        repRange: '8-12'
+      };
+      updateSplitField(targetSplit.id, { exercises: [...currExercises, newEx] });
+    }
+
+    setPickerContext(null);
+  };
+
+  const moveExerciseInSplit = (split, index, delta) => {
+    const target = index + delta;
+    const list = [...(split.exercises || [])];
+    if (target < 0 || target >= list.length) return;
+    const [moved] = list.splice(index, 1);
+    list.splice(target, 0, moved);
+    updateSplitField(split.id, { exercises: list });
+  };
+
+  const removeExerciseFromSplit = (split, uid) => {
+    updateSplitField(split.id, {
+      exercises: (split.exercises || []).filter((ex) => ex.uid !== uid)
+    });
+  };
+
+  const adjustExerciseSets = (split, uid, delta) => {
+    updateSplitField(split.id, {
+      exercises: (split.exercises || []).map((ex) =>
+        ex.uid === uid
+          ? { ...ex, sets: Math.min(10, Math.max(1, (Number(ex.sets) || 3) + delta)) }
+          : ex
+      )
+    });
+  };
+
+  const updateExerciseRepRange = (split, uid, repRange) => {
+    updateSplitField(split.id, {
+      exercises: (split.exercises || []).map((ex) =>
+        ex.uid === uid ? { ...ex, repRange } : ex
+      )
+    });
+  };
+
+  const pickerSplit = pickerContext ? splits.find((s) => s.id === pickerContext.splitId) : null;
 
   return (
     <div className="space-y-4">
@@ -151,7 +244,7 @@ export function RoutineBuilder({ routine, onChange }) {
       {/* Modelos rápidos de 1 toque */}
       <div className="space-y-1.5">
         <label className="text-xs font-black uppercase tracking-wider text-zinc-400">
-          Modelos Rápidos (1 toque)
+          Modelos Pré-Montados (1 toque)
         </label>
         <div className="flex flex-wrap gap-1.5">
           {ROUTINE_TEMPLATE_OPTIONS.map((tpl) => (
@@ -201,9 +294,9 @@ export function RoutineBuilder({ routine, onChange }) {
 
         {splits.map((split, idx) => {
           const isOpen = expandedSplitId === split.id;
-          const selectedIds = split.muscles.map((m) => m.id);
-          const totalSeries = split.muscles.reduce((sum, m) => sum + (Number(m.target) || 0), 0);
-          const synergy = getSynergySuggestions(selectedIds);
+          const exercises = split.exercises || [];
+          const summary = calculateSplitMuscleSummary(exercises, allExercises);
+          const synergy = getSynergySuggestions(summary.primaryMuscleIds);
 
           return (
             <div key={split.id} className="forja-surface rounded-2xl overflow-hidden">
@@ -218,9 +311,11 @@ export function RoutineBuilder({ routine, onChange }) {
                     {split.code}
                   </span>
                   <div className="min-w-0">
-                    <p className="text-sm font-extrabold text-white truncate">{split.name || `Treino ${split.code}`}</p>
+                    <p className="text-sm font-extrabold text-white truncate">
+                      {split.name || `Treino ${split.code}`}
+                    </p>
                     <p className="text-[11px] text-zinc-400 tabular-nums">
-                      {split.muscles.length} grupo(s) • {totalSeries} séries
+                      {summary.totalExercises} exercício(s) • {summary.totalPhysicalSets} séries
                       {scheduleMode === 'weekdays' && split.weekdays?.length > 0
                         ? ` • ${split.weekdays.map((w) => w.toUpperCase()).join(', ')}`
                         : ''}
@@ -229,6 +324,15 @@ export function RoutineBuilder({ routine, onChange }) {
                 </button>
 
                 <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => duplicateSplit(idx)}
+                    disabled={splits.length >= 7}
+                    className="p-1.5 rounded-lg bg-zinc-900 text-zinc-400 hover:text-orange-400 disabled:opacity-30"
+                    title="Duplicar treino"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => moveSplit(idx, -1)}
@@ -271,12 +375,14 @@ export function RoutineBuilder({ routine, onChange }) {
                 <div className="px-3 pb-3.5 pt-2.5 border-t border-white/[0.06] space-y-3.5">
                   {/* Nome do treino */}
                   <div>
-                    <label className="text-[11px] font-bold text-zinc-400 block mb-1">Nome do Treino {split.code}</label>
+                    <label className="text-[11px] font-bold text-zinc-400 block mb-1">
+                      Nome do Treino {split.code}
+                    </label>
                     <input
                       type="text"
                       value={split.name}
                       onChange={(e) => updateSplitField(split.id, { name: e.target.value })}
-                      placeholder="Ex: Peito & Tríceps"
+                      placeholder="Ex: Perna Foco Quadríceps"
                       className="w-full px-3 py-2 rounded-xl bg-[#070709] border border-white/10 focus:border-orange-500 focus:outline-none text-sm font-bold text-white"
                     />
                   </div>
@@ -284,7 +390,9 @@ export function RoutineBuilder({ routine, onChange }) {
                   {/* Dias da semana (se modo weekdays) */}
                   {scheduleMode === 'weekdays' && (
                     <div>
-                      <label className="text-[11px] font-bold text-zinc-400 block mb-1.5">Dias da Semana</label>
+                      <label className="text-[11px] font-bold text-zinc-400 block mb-1.5">
+                        Dias da Semana
+                      </label>
                       <div className="grid grid-cols-7 gap-1">
                         {WEEKDAYS.map((wd) => {
                           const active = (split.weekdays || []).includes(wd.id);
@@ -307,56 +415,60 @@ export function RoutineBuilder({ routine, onChange }) {
                     </div>
                   )}
 
-                  {/* Seleção livre dos 12 músculos */}
-                  <div>
-                    <label className="text-[11px] font-bold text-zinc-400 block mb-1.5">
-                      Grupos Musculares (marque livremente)
-                    </label>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                      {MUSCLE_GROUPS.map((m) => {
-                        const selected = selectedIds.includes(m.id);
-                        return (
-                          <button
-                            key={m.id}
-                            type="button"
-                            onClick={() => toggleMuscleInSplit(split, m.id)}
-                            className={`px-2.5 py-2 rounded-xl text-left border transition flex items-center justify-between gap-1 ${
-                              selected
-                                ? 'bg-orange-500/15 border-orange-500/50 text-orange-300'
-                                : 'bg-[#070709] border-white/[0.08] text-zinc-400 hover:text-white'
-                            }`}
-                          >
-                            <span className="text-xs font-bold truncate">{m.name}</span>
-                            <span
-                              className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded ${
-                                m.size === 'grande'
-                                  ? 'bg-orange-500/15 text-orange-300'
-                                  : 'bg-zinc-800 text-zinc-400'
-                              }`}
-                            >
-                              {m.size === 'grande' ? 'G' : 'P'}
-                            </span>
-                          </button>
-                        );
-                      })}
+                  {/* Resumo visual automático em tempo real */}
+                  <div className="rounded-xl bg-[#070709] border border-white/[0.08] p-2.5 space-y-2">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-zinc-400">
+                        Resumo Automático (músculos primários)
+                      </span>
+                      <span
+                        className={`font-black tabular-nums ${
+                          summary.totalPhysicalSets > 34 ? 'text-amber-400' : 'text-orange-400'
+                        }`}
+                      >
+                        {summary.totalPhysicalSets} séries totais
+                      </span>
                     </div>
+
+                    {summary.musclesList.length === 0 ? (
+                      <p className="text-[11px] text-zinc-500 italic">
+                        Adicione exercícios abaixo para calcular automaticamente os músculos ativados.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {summary.musclesList.map((m) => (
+                          <span
+                            key={m.id}
+                            className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-orange-500/10 border border-orange-500/25 text-zinc-200 tabular-nums"
+                          >
+                            {m.name}: <span className="text-orange-400">{m.sets}s</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Assistente de Sinergia */}
+                  {/* Assistente de Sinergia não bloqueante */}
                   {(synergy.muscles.length > 0 || synergy.note) && (
                     <div className="rounded-xl bg-[#070709] border border-white/[0.08] p-2.5 space-y-1.5">
                       <p className="text-[11px] font-bold text-orange-400 flex items-center gap-1">
                         <Sparkles className="w-3 h-3" />
-                        Combina bem com:
+                        Combina bem adicionar:
                       </p>
                       {synergy.note && <p className="text-[11px] text-zinc-400">{synergy.note}</p>}
                       {synergy.muscles.length > 0 && (
                         <div className="flex flex-wrap gap-1.5">
-                          {synergy.muscles.map((m) => (
+                          {synergy.muscles.slice(0, 5).map((m) => (
                             <button
                               key={m.id}
                               type="button"
-                              onClick={() => addSynergyMuscle(split, m.id)}
+                              onClick={() =>
+                                setPickerContext({
+                                  mode: 'add',
+                                  splitId: split.id,
+                                  initialMuscle: m.id
+                                })
+                              }
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/30 text-orange-300 text-[11px] font-bold transition"
                             >
                               <Plus className="w-3 h-3" />
@@ -368,52 +480,206 @@ export function RoutineBuilder({ routine, onChange }) {
                     </div>
                   )}
 
-                  {/* Meta individual de séries por músculo */}
-                  {split.muscles.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] font-bold text-zinc-400">
-                        <span>Meta de séries por músculo</span>
-                        <span className={`tabular-nums ${totalSeries > 34 ? 'text-amber-400' : 'text-zinc-300'}`}>
-                          Total do dia: {totalSeries} séries
-                        </span>
-                      </div>
-                      {split.muscles.map((m) => (
-                        <div
-                          key={m.id}
-                          className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#070709] border border-white/[0.08]"
-                        >
-                          <span className="text-xs font-bold text-zinc-200">
-                            {MUSCLE_MAP[m.id]?.name || m.id}
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => adjustMuscleTarget(split, m.id, -1)}
-                              className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white flex items-center justify-center"
-                            >
-                              <Minus className="w-3.5 h-3.5" />
-                            </button>
-                            <span className="w-9 text-center font-black text-sm text-orange-400 tabular-nums">
-                              {m.target}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => adjustMuscleTarget(split, m.id, 1)}
-                              className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white flex items-center justify-center"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
+                  {/* Lista ordenada de exercícios planejados */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-zinc-400">
+                        Exercícios Planejados ({exercises.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => duplicateSplit(idx)}
+                        disabled={splits.length >= 7}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-zinc-400 hover:text-orange-400 disabled:opacity-30 transition"
+                      >
+                        <Copy className="w-3 h-3" />
+                        Duplicar Treino
+                      </button>
                     </div>
-                  )}
+
+                    {exercises.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-white/10 p-4 text-center">
+                        <Dumbbell className="w-6 h-6 text-zinc-600 mx-auto mb-1.5" />
+                        <p className="text-xs text-zinc-500">
+                          Nenhum exercício planejado neste dia ainda.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {exercises.map((ex, exIdx) => {
+                          const meta = getExerciseMeta(ex, allExercises);
+                          return (
+                            <div
+                              key={ex.uid}
+                              className="rounded-2xl bg-[#070709] border border-white/[0.08] p-2.5 space-y-2"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-[10px] font-black text-zinc-500 tabular-nums">
+                                      #{exIdx + 1}
+                                    </span>
+                                    <span className="text-xs font-extrabold text-white truncate">
+                                      {ex.name}
+                                    </span>
+                                    <span
+                                      className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded border ${
+                                        meta.tipo === 'composto'
+                                          ? 'bg-orange-500/15 border-orange-500/35 text-orange-300'
+                                          : 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300'
+                                      }`}
+                                    >
+                                      {meta.tipo === 'composto' ? 'Composto' : 'Isolado'}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-1 mt-1">
+                                    {meta.primarios.map((pId) => (
+                                      <span
+                                        key={pId}
+                                        className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-orange-500/10 text-orange-300"
+                                      >
+                                        {MUSCLE_LABELS[pId] || pId}
+                                      </span>
+                                    ))}
+                                  </div>
+
+                                  {meta.secundarios.length > 0 && (
+                                    <p className="text-[10px] text-zinc-500 mt-0.5">
+                                      Auxiliares:{' '}
+                                      {meta.secundarios
+                                        .map((sId) => MUSCLE_LABELS[sId] || sId)
+                                        .join(', ')}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-0.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => moveExerciseInSplit(split, exIdx, -1)}
+                                    disabled={exIdx === 0}
+                                    className="p-1.5 rounded-lg text-zinc-400 hover:text-white disabled:opacity-25"
+                                    title="Subir"
+                                  >
+                                    <ArrowUp className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => moveExerciseInSplit(split, exIdx, 1)}
+                                    disabled={exIdx === exercises.length - 1}
+                                    className="p-1.5 rounded-lg text-zinc-400 hover:text-white disabled:opacity-25"
+                                    title="Descer"
+                                  >
+                                    <ArrowDown className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPickerContext({
+                                        mode: 'replace',
+                                        splitId: split.id,
+                                        replaceUid: ex.uid,
+                                        initialMuscle: meta.primarios[0]
+                                      })
+                                    }
+                                    className="p-1.5 rounded-lg text-zinc-400 hover:text-orange-400"
+                                    title="Trocar exercício"
+                                  >
+                                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => removeExerciseFromSplit(split, ex.uid)}
+                                    className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400"
+                                    title="Remover exercício"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Séries planejadas + Faixa de reps */}
+                              <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.05]">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[11px] font-semibold text-zinc-400">Séries:</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => adjustExerciseSets(split, ex.uid, -1)}
+                                    className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white flex items-center justify-center"
+                                  >
+                                    <Minus className="w-3 h-3" />
+                                  </button>
+                                  <span className="w-6 text-center text-xs font-black text-orange-400 tabular-nums">
+                                    {ex.sets}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => adjustExerciseSets(split, ex.uid, 1)}
+                                    className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white flex items-center justify-center"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                  </button>
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[11px] font-semibold text-zinc-400">Reps:</span>
+                                  <input
+                                    type="text"
+                                    value={ex.repRange || ''}
+                                    onChange={(e) =>
+                                      updateExerciseRepRange(split, ex.uid, e.target.value)
+                                    }
+                                    placeholder="8-12"
+                                    className="w-20 px-2 py-1 rounded-lg bg-[#101114] border border-white/10 focus:border-orange-500 focus:outline-none text-center text-xs font-bold text-zinc-200 tabular-nums"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPickerContext({
+                          mode: 'add',
+                          splitId: split.id,
+                          initialMuscle: summary.primaryMuscleIds[0] || 'todos'
+                        })
+                      }
+                      className="w-full py-2.5 rounded-xl bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/35 text-orange-300 text-xs font-black flex items-center justify-center gap-1.5 transition"
+                    >
+                      <Plus className="w-4 h-4" />
+                      Adicionar Exercício ao Treino {split.code}
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
           );
         })}
       </div>
+
+      {pickerContext && pickerSplit && (
+        <ExercisePickerModal
+          title={
+            pickerContext.mode === 'replace'
+              ? `Trocar Exercício — Treino ${pickerSplit.code}`
+              : `Adicionar ao Treino ${pickerSplit.code}`
+          }
+          subtitle="Escolha da biblioteca ou crie um exercício customizado"
+          activeSplit={pickerSplit}
+          initialMuscle={pickerContext.initialMuscle}
+          allExercises={allExercises}
+          onSelect={handleSelectExerciseFromPicker}
+          onCreateCustom={onCreateCustomExercise}
+          onClose={() => setPickerContext(null)}
+          zIndexClass="z-[70]"
+        />
+      )}
     </div>
   );
 }
