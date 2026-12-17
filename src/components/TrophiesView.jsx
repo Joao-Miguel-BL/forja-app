@@ -1,92 +1,290 @@
-import React from 'react';
-import { Crown, Trophy } from 'lucide-react';
-import { TIER_STYLES, TROPHY_DEFINITIONS } from '../data/gamification';
+import React, { useState } from 'react';
+import { ForgeBadge } from './ForgeBadge';
 
-export function TrophiesView({ trophyProgress, unlockedTrophies, dynamicTargets = {} }) {
-  const pctTotal = Math.round((unlockedTrophies.length / TROPHY_DEFINITIONS.length) * 100);
+const TABS = [
+  { id: 'trilha', label: 'Sua Trilha' },
+  { id: 'constancia', label: 'Constância' },
+  { id: 'ficha', label: 'Músculos da Ficha' }
+];
+
+function formatUnitValue(val, unit) {
+  const num = Number(val) || 0;
+  if (unit === 'kg') return `${num.toLocaleString('pt-BR')} kg`;
+  if (unit === 'h') return `${num.toLocaleString('pt-BR')}h`;
+  if (unit === 'L') return `${num.toLocaleString('pt-BR')} L`;
+  return `${num.toLocaleString('pt-BR')} ${unit}`;
+}
+
+export function TrophiesView({ achievementsState, onOpenFichaSettings }) {
+  const [activeSubTab, setActiveSubTab] = useState('trilha');
+
+  const {
+    goalLabel,
+    sections,
+    totalMasteryLevel,
+    forgedCount,
+    totalCategories,
+    nextMilestoneHero
+  } = achievementsState;
+
+  const currentItems = sections?.[activeSubTab] || [];
+  const heroFilledSegments = nextMilestoneHero
+    ? Math.min(10, Math.max(0, Math.round((nextMilestoneHero.pct / 100) * 10)))
+    : 0;
 
   return (
-    <div className="space-y-4">
-      <div className="forja-card rounded-3xl p-4">
-        <div className="flex items-center justify-between">
+    <div className="space-y-5 pb-6">
+      {/* Cabeçalho de Resumo Industrial */}
+      <header className="forja-card rounded-2xl p-4 border-white/[0.08]">
+        <div className="flex items-start justify-between gap-3 flex-wrap">
           <div>
-            <h2 className="text-xl font-black text-white">Sala de Troféus</h2>
-            <p className="text-xs text-zinc-400">Musculação, Ofensiva Semanal, Cardio e Hidratação</p>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[10px] font-black uppercase tracking-[0.18em] px-2 py-0.5 rounded bg-orange-500/15 border border-orange-500/35 text-orange-400">
+                Trilha: {goalLabel}
+              </span>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                Maestria Infinita
+              </span>
+            </div>
+            <h2 className="text-xl font-black text-white mt-1.5 tracking-tight">
+              Conquistas &amp; Marcos
+            </h2>
           </div>
-          <div className="px-3 py-1.5 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 text-sm font-black text-cyan-300 tabular-nums">
-            {unlockedTrophies.length}/{TROPHY_DEFINITIONS.length}
+
+          <div className="flex items-center gap-2">
+            <div className="px-3 py-2 rounded-xl bg-[#09090b] border border-white/[0.08] text-right tabular-nums">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                Forjadas
+              </p>
+              <p className="text-sm font-black text-white">
+                {forgedCount}
+                <span className="text-zinc-500 font-semibold">/{totalCategories}</span>
+              </p>
+            </div>
+            <div className="px-3 py-2 rounded-xl bg-[#09090b] border border-orange-500/30 text-right tabular-nums">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-orange-400">
+                Maestria Geral
+              </p>
+              <p className="text-sm font-black text-orange-300">Nv. {totalMasteryLevel}</p>
+            </div>
           </div>
         </div>
-        <div className="mt-3 h-2 bg-[#070709] rounded-full overflow-hidden border border-white/[0.06]">
-          <div
-            className="h-full bg-gradient-to-r from-amber-500 via-yellow-400 to-cyan-400 rounded-full transition-all duration-500"
-            style={{ width: `${pctTotal}%` }}
-          />
-        </div>
-      </div>
+      </header>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {TROPHY_DEFINITIONS.map((t) => {
-          const unlocked = unlockedTrophies.includes(t.id);
-          const target = dynamicTargets[t.id] ?? t.target;
-          const current = trophyProgress[t.id] || 0;
-          const pct = Math.min(100, Math.round((current / target) * 100));
-          const style = TIER_STYLES[t.tier];
-
-          return (
-            <div
-              key={t.id}
-              className={`rounded-3xl p-4 border transition ${
-                unlocked ? `${style.bg} ${style.border}` : 'forja-card opacity-80'
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div
-                    className={`w-10 h-10 rounded-2xl flex items-center justify-center border ${
-                      unlocked
-                        ? `${style.bg} ${style.border} ${style.text}`
-                        : 'bg-[#070709] border-white/[0.08] text-zinc-600'
-                    }`}
-                  >
-                    {t.tier === 'platina' ? <Crown className="w-5 h-5" /> : <Trophy className="w-5 h-5" />}
-                  </div>
-                  <div>
-                    <span className={`text-[10px] font-black uppercase tracking-wider ${style.text}`}>
-                      {style.label}
-                    </span>
-                    <h3 className="text-sm font-extrabold text-white leading-tight">{t.name}</h3>
-                  </div>
-                </div>
-                {unlocked && (
-                  <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                    OK
-                  </span>
-                )}
-              </div>
-
-              <p className="text-xs text-zinc-400 mt-2.5">{t.description}</p>
-
-              <div className="mt-3">
-                <div className="flex justify-between text-[11px] font-semibold text-zinc-400 mb-1 tabular-nums">
-                  <span>Progresso</span>
-                  <span>
-                    {current.toLocaleString('pt-BR')} / {target.toLocaleString('pt-BR')}
-                  </span>
-                </div>
-                <div className="h-2 bg-[#070709] rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${
-                      unlocked ? style.bar : 'bg-zinc-600'
-                    }`}
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
+      {/* Hero Card: Próximo Marco */}
+      {nextMilestoneHero && (
+        <section className="forja-grid-plate rounded-2xl p-4 sm:p-5 border border-white/[0.1] relative overflow-hidden">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <ForgeBadge
+                shape={nextMilestoneHero.shape}
+                icon={nextMilestoneHero.icon}
+                level={nextMilestoneHero.level}
+                size="lg"
+              />
+              <div className="min-w-0">
+                <p className="text-[10px] font-black uppercase tracking-[0.18em] text-orange-400">
+                  Próximo Marco • {nextMilestoneHero.tierMeta.name} →{' '}
+                  {nextMilestoneHero.level + 1 >= 6
+                    ? `Prestígio ${nextMilestoneHero.level - 4}`
+                    : `Tier ${nextMilestoneHero.level + 1}`}
+                </p>
+                <h3 className="text-base sm:text-lg font-black text-white truncate mt-0.5">
+                  {nextMilestoneHero.name}
+                </h3>
+                <p className="text-xs text-zinc-400 truncate">
+                  {nextMilestoneHero.description}
+                </p>
               </div>
             </div>
+
+            <div className="text-right shrink-0 tabular-nums">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                Faltam
+              </p>
+              <p className="text-2xl font-black text-white leading-tight">
+                {nextMilestoneHero.remaining.toLocaleString('pt-BR')}
+              </p>
+              <p className="text-[10px] font-bold text-orange-400">
+                {nextMilestoneHero.unit} (+{nextMilestoneHero.nextXp} XP)
+              </p>
+            </div>
+          </div>
+
+          {/* Barra segmentada (10 blocos) */}
+          <div className="mt-4 space-y-1.5">
+            <div className="grid grid-cols-10 gap-1">
+              {Array.from({ length: 10 }, (_, idx) => {
+                const filled = idx < heroFilledSegments;
+                return (
+                  <div
+                    key={idx}
+                    className={`h-2 rounded-sm transition-all duration-300 ${
+                      filled
+                        ? 'bg-gradient-to-r from-orange-600 to-amber-400 shadow-[0_0_8px_rgba(249,115,22,0.5)]'
+                        : 'bg-[#09090b] border border-white/[0.07]'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+            <div className="flex items-center justify-between text-[11px] font-bold text-zinc-400 tabular-nums">
+              <span>
+                Atual: {formatUnitValue(nextMilestoneHero.value, nextMilestoneHero.unit)}
+              </span>
+              <span>
+                Alvo: {formatUnitValue(nextMilestoneHero.nextTarget, nextMilestoneHero.unit)} (
+                {nextMilestoneHero.pct}%)
+              </span>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Navegação interna com abas finas (underline minimalista) */}
+      <div className="border-b border-white/[0.08] flex items-center gap-6 overflow-x-auto">
+        {TABS.map((t) => {
+          const active = activeSubTab === t.id;
+          const count = sections?.[t.id]?.length || 0;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveSubTab(t.id)}
+              className={`pb-2.5 text-xs font-black uppercase tracking-wider whitespace-nowrap border-b-2 transition flex items-center gap-1.5 ${
+                active
+                  ? 'border-orange-500 text-white'
+                  : 'border-transparent text-zinc-500 hover:text-zinc-300'
+              }`}
+            >
+              <span>{t.label}</span>
+              <span
+                className={`text-[10px] px-1.5 py-0.5 rounded tabular-nums ${
+                  active ? 'bg-orange-500/20 text-orange-300' : 'bg-zinc-900 text-zinc-500'
+                }`}
+              >
+                {count}
+              </span>
+            </button>
           );
         })}
       </div>
+
+      {/* Lista de Conquistas */}
+      {currentItems.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-zinc-800 p-8 text-center space-y-2">
+          <p className="text-sm font-bold text-zinc-300">
+            Nenhum músculo vinculado na sua ficha atual
+          </p>
+          <p className="text-xs text-zinc-500">
+            Adicione exercícios na sua ficha para gerar conquistas de maestria muscular personalizadas.
+          </p>
+          {onOpenFichaSettings && (
+            <button
+              type="button"
+              onClick={onOpenFichaSettings}
+              className="mt-2 px-4 py-2 rounded-xl forja-surface hover:border-orange-500/45 text-xs font-bold text-orange-400 transition"
+            >
+              Configurar Minha Ficha
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {currentItems.map((item) => {
+            const isWireframe = item.level === 0;
+            const filledBars = Math.min(5, item.level);
+
+            return (
+              <article
+                key={item.id}
+                className={`rounded-2xl p-4 transition flex flex-col justify-between ${
+                  isWireframe
+                    ? 'bg-[#09090b]/70 border border-dashed border-zinc-800 opacity-75'
+                    : item.isPrestige
+                      ? 'forja-grid-plate border border-orange-500/50 shadow-[0_0_24px_-10px_rgba(249,115,22,0.5)]'
+                      : 'forja-card border-white/[0.1]'
+                }`}
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <ForgeBadge
+                        shape={item.shape}
+                        icon={item.icon}
+                        level={item.level}
+                        size="md"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`text-[10px] font-black uppercase tracking-wider ${item.tierMeta.textClass}`}
+                          >
+                            {item.tierMeta.name}
+                          </span>
+                          {item.isPrestige && (
+                            <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-orange-500/20 border border-orange-500/45 text-orange-300 tabular-nums">
+                              PRESTÍGIO NV. {item.prestigeLevel}
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="text-sm font-black text-white leading-snug truncate mt-0.5">
+                          {item.name}
+                        </h3>
+                      </div>
+                    </div>
+
+                    <span className="text-[10px] font-bold text-zinc-500 tabular-nums shrink-0">
+                      +{item.nextXp} XP
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-zinc-400 mt-2.5 leading-relaxed">
+                    {item.description}
+                  </p>
+                </div>
+
+                <div className="mt-3.5 space-y-2">
+                  {/* 5 barras finas de maestria metálica */}
+                  <div className="grid grid-cols-5 gap-1">
+                    {Array.from({ length: 5 }, (_, idx) => {
+                      const active = idx < filledBars;
+                      return (
+                        <div
+                          key={idx}
+                          className={`h-1 rounded-full transition-all ${
+                            active ? item.tierMeta.barClass : 'bg-zinc-800/80'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  {/* Progresso para próximo marco */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-bold tabular-nums">
+                      <span className={isWireframe ? 'text-zinc-500' : 'text-zinc-300'}>
+                        {formatUnitValue(item.value, item.unit)}
+                      </span>
+                      <span className="text-zinc-500">
+                        Próx: {formatUnitValue(item.nextTarget, item.unit)}
+                      </span>
+                    </div>
+                    <div className="h-1.5 bg-[#070709] rounded-full overflow-hidden border border-white/[0.06]">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          isWireframe ? 'bg-zinc-600' : item.tierMeta.barClass
+                        }`}
+                        style={{ width: `${item.pct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

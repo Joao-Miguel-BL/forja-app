@@ -24,24 +24,26 @@ import {
   signOut
 } from './firebase';
 import { DEFAULT_EXERCISES, getExerciseMeta, normalizeExercise } from './data/exercises';
-import { DEFAULT_PROFILE, TROPHY_DEFINITIONS } from './data/gamification';
+import { DEFAULT_PROFILE } from './data/gamification';
 import { DEFAULT_TARGETS, MUSCLE_LABELS, isLargeMuscle } from './data/muscles';
 import { calculateSplitMuscleSummary, createLegacyV1Routine, normalizeRoutine } from './data/routines';
+import { evaluateAllAchievements, getAchievementXpDelta } from './data/achievements';
 import {
   calculateWaterStreak,
-  calculateWeeklyStats,
-  evaluateTrophies,
   getDateKeyFromIso,
   getLevelInfo,
   getTodayKey,
   parseDefaultRepFromRange,
   playTimerBeep
 } from './utils/helpers';
+import { applyWeeklyGoalUpdate, calculateForgeStreak } from './utils/streak';
 import { ActiveWorkoutView } from './components/ActiveWorkoutView';
 import { CardioModal } from './components/CardioModal';
 import { DashboardView } from './components/DashboardView';
 import { ExerciseEvolutionModal } from './components/ExerciseEvolutionView';
 import { ExercisePickerModal } from './components/ExercisePickerModal';
+import { ForgeBadge } from './components/ForgeBadge';
+import { ForgeIgnitionOverlay } from './components/ForgeStreakCard';
 import { HistoryView } from './components/HistoryView';
 import { LoginScreen } from './components/LoginScreen';
 import { OnboardingModal } from './components/OnboardingModal';
@@ -78,6 +80,8 @@ export default function App() {
   const [prs, setPrs] = useState({});
   const [prBreakCount, setPrBreakCount] = useState(0);
   const [unlockedTrophies, setUnlockedTrophies] = useState([]);
+  const [achievementLevels, setAchievementLevels] = useState({});
+  const [ignitionOverlay, setIgnitionOverlay] = useState(null);
 
   // Onboarding / Migração v1 -> v2
   const [onboardingMode, setOnboardingMode] = useState(null); // null | 'new' | 'v1-migration'
@@ -109,9 +113,9 @@ export default function App() {
 
   const todayKey = getTodayKey();
 
-  const pushToast = useCallback((title, subtitle, tone = 'emerald') => {
+  const pushToast = useCallback((title, subtitle, tone = 'emerald', badge = null) => {
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev.slice(-2), { id, title, subtitle, tone }]);
+    setToasts((prev) => [...prev.slice(-2), { id, title, subtitle, tone, badge }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3800);
@@ -154,6 +158,8 @@ export default function App() {
         setPrs({});
         setPrBreakCount(0);
         setUnlockedTrophies([]);
+        setAchievementLevels({});
+        setIgnitionOverlay(null);
         setShowSettingsModal(false);
         setSyncStatus('local');
       }
@@ -184,9 +190,14 @@ export default function App() {
           if (typeof data.prBreakCount === 'number') setPrBreakCount(data.prBreakCount);
           if (Array.isArray(data.unlockedTrophies)) setUnlockedTrophies(data.unlockedTrophies);
 
-          const mergedProfile = { ...DEFAULT_PROFILE, ...(data.profile || {}) };
-          setProfile(mergedProfile);
+          const resolvedHistory = Array.isArray(data.history) ? data.history : [];
+          const resolvedCardio = Array.isArray(data.cardioHistory) ? data.cardioHistory : [];
+          const resolvedWater = data.waterLogs || {};
+          const resolvedNotes = data.exerciseNotes || {};
+          const resolvedPrs = data.prs || {};
+          const resolvedPrBreak = typeof data.prBreakCount === 'number' ? data.prBreakCount : 0;
 
+          const mergedProfileRaw = { ...DEFAULT_PROFILE, ...(data.profile || {}) };
           const combinedExercises = [
             ...DEFAULT_EXERCISES,
             ...(Array.isArray(data.customExercises) ? data.customExercises : []).map((e) =>
@@ -196,7 +207,33 @@ export default function App() {
           const resolvedRoutine = data.routine
             ? normalizeRoutine(data.routine, data.muscleTargets, combinedExercises)
             : createLegacyV1Routine(data.muscleTargets);
+
+          const retroStreak = calculateForgeStreak(resolvedHistory, resolvedCardio, mergedProfileRaw);
+          const mergedProfile = {
+            ...mergedProfileRaw,
+            currentStreak: retroStreak.currentStreak,
+            bestStreak: retroStreak.bestStreak
+          };
+          setProfile(mergedProfile);
           setRoutine(resolvedRoutine);
+
+          if (data.achievementLevels && typeof data.achievementLevels === 'object') {
+            setAchievementLevels(data.achievementLevels);
+          } else {
+            const retroAch = evaluateAllAchievements({
+              history: resolvedHistory,
+              cardioHistory: resolvedCardio,
+              waterLogs: resolvedWater,
+              prs: resolvedPrs,
+              prBreakCount: resolvedPrBreak,
+              exerciseNotes: resolvedNotes,
+              profile: mergedProfile,
+              routine: resolvedRoutine,
+              allExercises: combinedExercises,
+              streakInfo: retroStreak
+            });
+            setAchievementLevels(retroAch.levelsMap);
+          }
 
           if (!mergedProfile.profileV2Completed) {
             const hasExistingV1Data =
@@ -266,6 +303,7 @@ export default function App() {
             prs,
             prBreakCount,
             unlockedTrophies,
+            achievementLevels,
             updatedAt: new Date().toISOString(),
             ...patch
           },
@@ -291,7 +329,8 @@ export default function App() {
       exerciseNotes,
       prs,
       prBreakCount,
-      unlockedTrophies
+      unlockedTrophies,
+      achievementLevels
     ]
   );
 
@@ -340,9 +379,37 @@ export default function App() {
   const levelInfo = useMemo(() => getLevelInfo(xp), [xp]);
   const activeSplits = useMemo(() => routine?.splits || [], [routine]);
 
-  const { progressMap: trophyProgress, dynamicTargets: trophyDynamicTargets } = useMemo(
-    () => evaluateTrophies(history, cardioHistory, waterLogs, prBreakCount, profile, activeSplits),
-    [history, cardioHistory, waterLogs, prBreakCount, profile, activeSplits]
+  const streakInfo = useMemo(
+    () => calculateForgeStreak(history, cardioHistory, profile),
+    [history, cardioHistory, profile]
+  );
+
+  const achievementsState = useMemo(
+    () =>
+      evaluateAllAchievements({
+        history,
+        cardioHistory,
+        waterLogs,
+        prs,
+        prBreakCount,
+        exerciseNotes,
+        profile,
+        routine,
+        allExercises,
+        streakInfo
+      }),
+    [
+      history,
+      cardioHistory,
+      waterLogs,
+      prs,
+      prBreakCount,
+      exerciseNotes,
+      profile,
+      routine,
+      allExercises,
+      streakInfo
+    ]
   );
 
   // Água de hoje + streak de hidratação
@@ -365,11 +432,7 @@ export default function App() {
     return { mins, goal, pct, hit: mins >= goal };
   }, [cardioHistory, todayKey, profile.cardioGoalMin]);
 
-  // Estatísticas semanais dinâmicas (Bloco 7)
-  const weeklyStats = useMemo(
-    () => calculateWeeklyStats(history, profile.weeklyGoal || 4),
-    [history, profile.weeklyGoal]
-  );
+  // Estatísticas derivadas removidas: streakInfo substitui weeklyStats antigo
 
   // Ciclo e sugestão de treino baseada na ficha atual
   const splitInsights = useMemo(() => {
@@ -434,6 +497,70 @@ export default function App() {
   }, [cardioHistory, waterLogs]);
 
   // ============================================================================
+  // HELPER DE OFENSIVA & CONQUISTAS PROGRESSIVAS INFINITAS
+  // ============================================================================
+  const processAchievementsAndStreak = ({
+    nextHistory = history,
+    nextCardioHistory = cardioHistory,
+    nextWaterLogs = waterLogs,
+    nextPrs = prs,
+    nextPrBreakCount = prBreakCount,
+    nextNotes = exerciseNotes,
+    nextProfile = profile,
+    nextRoutine = routine
+  } = {}) => {
+    const nextStreak = calculateForgeStreak(nextHistory, nextCardioHistory, nextProfile);
+    const syncedProfile = {
+      ...nextProfile,
+      currentStreak: nextStreak.currentStreak,
+      bestStreak: nextStreak.bestStreak
+    };
+    const nextAch = evaluateAllAchievements({
+      history: nextHistory,
+      cardioHistory: nextCardioHistory,
+      waterLogs: nextWaterLogs,
+      prs: nextPrs,
+      prBreakCount: nextPrBreakCount,
+      exerciseNotes: nextNotes,
+      profile: syncedProfile,
+      routine: nextRoutine,
+      allExercises,
+      streakInfo: nextStreak
+    });
+
+    const newlyForged = [];
+    let xpAchievements = 0;
+    const nextAchievementLevels = { ...achievementLevels };
+
+    nextAch.all.forEach((item) => {
+      const prevLevel = Number(achievementLevels[item.id]) || 0;
+      nextAchievementLevels[item.id] = Math.max(prevLevel, item.level);
+      if (item.level > prevLevel) {
+        const gained = getAchievementXpDelta(prevLevel, item.level);
+        xpAchievements += gained;
+        newlyForged.push({
+          id: item.id,
+          name: item.name,
+          shape: item.shape,
+          icon: item.icon,
+          level: item.level,
+          tierName: item.tierMeta.name,
+          xpGained: gained
+        });
+      }
+    });
+
+    return {
+      nextStreak,
+      syncedProfile,
+      nextAch,
+      newlyForged,
+      xpAchievements,
+      nextAchievementLevels
+    };
+  };
+
+  // ============================================================================
   // AÇÕES DE HIDRATAÇÃO E CARDIO
   // ============================================================================
   const adjustWater = (deltaMl) => {
@@ -458,32 +585,33 @@ export default function App() {
       [todayKey]: { ml: nextMl, goal, bonusAwarded }
     };
 
-    const { unlocked: evaluatedUnlocked } = evaluateTrophies(
-      history,
-      cardioHistory,
-      nextWaterLogs,
-      prBreakCount,
-      profile,
-      activeSplits
-    );
-    const nextUnlocked = Array.from(new Set([...unlockedTrophies, ...evaluatedUnlocked]));
-    const newlyUnlocked = TROPHY_DEFINITIONS.filter(
-      (t) => nextUnlocked.includes(t.id) && !unlockedTrophies.includes(t.id)
-    );
+    const { newlyForged, xpAchievements, nextAchievementLevels } =
+      processAchievementsAndStreak({ nextWaterLogs });
+    nextXp += xpAchievements;
 
     setWaterLogs(nextWaterLogs);
     setXp(nextXp);
-    setUnlockedTrophies(nextUnlocked);
-    persistState({ waterLogs: nextWaterLogs, xp: nextXp, unlockedTrophies: nextUnlocked });
+    setAchievementLevels(nextAchievementLevels);
+    persistState({
+      waterLogs: nextWaterLogs,
+      xp: nextXp,
+      achievementLevels: nextAchievementLevels
+    });
 
-    if (newlyUnlocked.length > 0) {
-      pushToast('Troféu Desbloqueado!', newlyUnlocked.map((t) => t.name).join(', '), 'cyan');
-    }
+    newlyForged.forEach((f) => {
+      pushToast(
+        `Conquista Forjada: ${f.name}`,
+        `${f.tierName} (+${f.xpGained} XP)`,
+        'orange',
+        { shape: f.shape, icon: f.icon, level: f.level }
+      );
+    });
   };
 
   const logCardioSession = ({ modalityId, modalityName, durationMin, intensity, distanceKm }) => {
     const mins = Math.max(1, Math.round(durationMin));
     const prevTodayMins = todayCardio.mins;
+    const wasTodayActive = streakInfo.todayIsActive;
     const goal = profile.cardioGoalMin || 25;
     const justHitGoal = prevTodayMins < goal && prevTodayMins + mins >= goal;
 
@@ -505,31 +633,38 @@ export default function App() {
     };
 
     const nextCardioHistory = [newSession, ...cardioHistory];
-    const nextXp = xp + totalXp;
+    const {
+      nextStreak,
+      syncedProfile,
+      newlyForged,
+      xpAchievements,
+      nextAchievementLevels
+    } = processAchievementsAndStreak({ nextCardioHistory });
 
-    const { unlocked: evaluatedUnlocked } = evaluateTrophies(
-      history,
-      nextCardioHistory,
-      waterLogs,
-      prBreakCount,
-      profile,
-      activeSplits
-    );
-    const nextUnlocked = Array.from(new Set([...unlockedTrophies, ...evaluatedUnlocked]));
-    const newlyUnlocked = TROPHY_DEFINITIONS.filter(
-      (t) => nextUnlocked.includes(t.id) && !unlockedTrophies.includes(t.id)
-    );
+    const nextXp = xp + totalXp + xpAchievements;
 
     setCardioHistory(nextCardioHistory);
+    setProfile(syncedProfile);
     setXp(nextXp);
-    setUnlockedTrophies(nextUnlocked);
+    setAchievementLevels(nextAchievementLevels);
     setShowCardioModal(false);
 
     persistState({
       cardioHistory: nextCardioHistory,
+      profile: syncedProfile,
       xp: nextXp,
-      unlockedTrophies: nextUnlocked
+      achievementLevels: nextAchievementLevels
     });
+
+    if (!wasTodayActive && nextStreak.todayIsActive) {
+      setIgnitionOverlay({
+        id: Date.now(),
+        streakCount: nextStreak.currentStreak,
+        isBonus: nextStreak.thisWeekBonusCount > 0,
+        thisWeekCount: nextStreak.thisWeekCount,
+        displayGoal: nextStreak.displayGoal
+      });
+    }
 
     pushToast(
       justHitGoal ? 'META DE CARDIO BATIDA!' : 'Cardio Registrado!',
@@ -537,9 +672,14 @@ export default function App() {
       justHitGoal ? 'emerald' : 'rose'
     );
 
-    if (newlyUnlocked.length > 0) {
-      pushToast('Troféu Desbloqueado!', newlyUnlocked.map((t) => t.name).join(', '), 'cyan');
-    }
+    newlyForged.forEach((f) => {
+      pushToast(
+        `Conquista Forjada: ${f.name}`,
+        `${f.tierName} (+${f.xpGained} XP)`,
+        'orange',
+        { shape: f.shape, icon: f.icon, level: f.level }
+      );
+    });
   };
 
   const deleteCardioItem = (id) => {
@@ -707,8 +847,27 @@ export default function App() {
     } else {
       delete nextNotes[exerciseId];
     }
+    const { newlyForged, xpAchievements, nextAchievementLevels } =
+      processAchievementsAndStreak({ nextNotes });
+    const nextXp = xp + xpAchievements;
+
     setExerciseNotes(nextNotes);
-    persistState({ exerciseNotes: nextNotes });
+    setXp(nextXp);
+    setAchievementLevels(nextAchievementLevels);
+    persistState({
+      exerciseNotes: nextNotes,
+      xp: nextXp,
+      achievementLevels: nextAchievementLevels
+    });
+
+    newlyForged.forEach((f) => {
+      pushToast(
+        `Conquista Forjada: ${f.name}`,
+        `${f.tierName} (+${f.xpGained} XP)`,
+        'orange',
+        { shape: f.shape, icon: f.icon, level: f.level }
+      );
+    });
   };
 
   const addSetToExercise = (exUid) => {
@@ -988,14 +1147,16 @@ export default function App() {
     const xpGoals = goalsHit.length * 100;
     const xpPrs = newPrsSession.length * 50;
     const xpCompletion = 150;
-    const totalXpGained = xpSets + xpGoals + xpPrs + xpCompletion;
+    const baseWorkoutXp = xpSets + xpGoals + xpPrs + xpCompletion;
 
     const durationSec = Math.max(
       60,
       Math.floor((Date.now() - new Date(activeWorkout.startedAt).getTime()) / 1000)
     );
 
-    const completedRecord = {
+    const wasTodayActive = streakInfo.todayIsActive;
+
+    const completedRecordDraft = {
       id: activeWorkout.id,
       type: 'musculacao',
       splitId: activeWorkout.splitId,
@@ -1009,32 +1170,36 @@ export default function App() {
       goalsHit,
       allGoalsMet,
       newPrsCount: newPrsSession.length,
-      xpGained: totalXpGained,
+      xpGained: baseWorkoutXp,
       exercises: completedExercises
     };
 
-    const nextHistory = [completedRecord, ...history];
-    const nextXp = xp + totalXpGained;
+    const nextHistoryDraft = [completedRecordDraft, ...history];
     const nextPrBreakCount = prBreakCount + newPrsSession.length;
 
-    const { unlocked: evaluatedUnlocked } = evaluateTrophies(
-      nextHistory,
-      cardioHistory,
-      waterLogs,
-      nextPrBreakCount,
-      profile,
-      activeSplits
-    );
-    const nextUnlocked = Array.from(new Set([...unlockedTrophies, ...evaluatedUnlocked]));
-    const newlyUnlockedTrophies = TROPHY_DEFINITIONS.filter(
-      (t) => nextUnlocked.includes(t.id) && !unlockedTrophies.includes(t.id)
-    );
+    const {
+      nextStreak,
+      syncedProfile,
+      newlyForged,
+      xpAchievements,
+      nextAchievementLevels
+    } = processAchievementsAndStreak({
+      nextHistory: nextHistoryDraft,
+      nextPrs: updatedPrs,
+      nextPrBreakCount
+    });
+
+    const totalXpGained = baseWorkoutXp + xpAchievements;
+    const completedRecord = { ...completedRecordDraft, xpGained: totalXpGained };
+    const nextHistory = [completedRecord, ...history];
+    const nextXp = xp + totalXpGained;
 
     setHistory(nextHistory);
+    setProfile(syncedProfile);
     setXp(nextXp);
     setPrs(updatedPrs);
     setPrBreakCount(nextPrBreakCount);
-    setUnlockedTrophies(nextUnlocked);
+    setAchievementLevels(nextAchievementLevels);
     setActiveWorkout(null);
     setFinishChoiceModal(null);
     setRestRunning(false);
@@ -1043,18 +1208,29 @@ export default function App() {
 
     persistState({
       history: nextHistory,
+      profile: syncedProfile,
       xp: nextXp,
       prs: updatedPrs,
       prBreakCount: nextPrBreakCount,
-      unlockedTrophies: nextUnlocked,
+      achievementLevels: nextAchievementLevels,
       activeWorkout: null
     });
 
+    if (!wasTodayActive && nextStreak.todayIsActive) {
+      setIgnitionOverlay({
+        id: Date.now(),
+        streakCount: nextStreak.currentStreak,
+        isBonus: nextStreak.thisWeekBonusCount > 0,
+        thisWeekCount: nextStreak.thisWeekCount,
+        displayGoal: nextStreak.displayGoal
+      });
+    }
+
     setPostWorkoutSummary({
       record: completedRecord,
-      xpBreakdown: { xpSets, xpGoals, xpPrs, xpCompletion, totalXpGained },
+      xpBreakdown: { xpSets, xpGoals, xpPrs, xpCompletion, xpAchievements, totalXpGained },
       newPrsSession,
-      newlyUnlockedTrophies,
+      newlyUnlockedTrophies: newlyForged,
       prevLevel: getLevelInfo(xp).level,
       newLevel: getLevelInfo(nextXp).level
     });
@@ -1188,7 +1364,20 @@ export default function App() {
       ...(nextTargetsInput || {})
     };
 
-    const finalProfile = { ...profile, ...nextProfile, profileV2Completed: true };
+    const mergedBase = { ...profile, ...nextProfile, profileV2Completed: true };
+    const updatedWithGoalRules = applyWeeklyGoalUpdate(
+      profile,
+      mergedBase.weeklyGoal,
+      mergedBase.streakPauseEnabled
+    );
+    const mergedProfile = { ...mergedBase, ...updatedWithGoalRules };
+    const recalculatedStreak = calculateForgeStreak(history, cardioHistory, mergedProfile);
+    const finalProfile = {
+      ...mergedProfile,
+      currentStreak: recalculatedStreak.currentStreak,
+      bestStreak: recalculatedStreak.bestStreak
+    };
+
     setRoutine(normalizedRoutine);
     setMuscleTargets(nextTargets);
     setProfile(finalProfile);
@@ -1328,7 +1517,14 @@ export default function App() {
             }`}
           >
             <div className="shrink-0">
-              {t.tone === 'orange' ? (
+              {t.badge ? (
+                <ForgeBadge
+                  shape={t.badge.shape}
+                  icon={t.badge.icon}
+                  level={t.badge.level}
+                  size="xs"
+                />
+              ) : t.tone === 'orange' ? (
                 <Sparkles className="w-5 h-5 text-orange-400" />
               ) : t.tone === 'cyan' ? (
                 <Droplets className="w-5 h-5 text-cyan-300" />
@@ -1366,7 +1562,7 @@ export default function App() {
             {[
               { id: 'treinar', label: 'Treinar', icon: Dumbbell },
               { id: 'historico', label: 'Histórico', icon: History },
-              { id: 'trofeus', label: 'Troféus', icon: Trophy },
+              { id: 'trofeus', label: 'Conquistas', icon: Trophy },
               { id: 'recordes', label: 'Recordes', icon: Medal }
             ].map((item) => {
               const Icon = item.icon;
@@ -1446,9 +1642,8 @@ export default function App() {
           <DashboardView
             levelInfo={levelInfo}
             xp={xp}
-            weeklyStats={weeklyStats}
-            unlockedCount={unlockedTrophies.length}
-            totalTrophies={TROPHY_DEFINITIONS.length}
+            streakInfo={streakInfo}
+            achievementsState={achievementsState}
             routine={routine}
             allExercises={allExercises}
             splitInsights={splitInsights}
@@ -1458,6 +1653,8 @@ export default function App() {
             onOpenCardio={() => setShowCardioModal(true)}
             onStartWorkout={(splitId) => startWorkout(splitId)}
             onOpenFichaSettings={() => openSettingsTab('ficha')}
+            onOpenStreakSettings={() => openSettingsTab('ofensiva')}
+            onOpenConquistas={() => setActiveTab('trofeus')}
           />
         )}
 
@@ -1513,9 +1710,8 @@ export default function App() {
 
         {activeTab === 'trofeus' && (
           <TrophiesView
-            trophyProgress={trophyProgress}
-            unlockedTrophies={unlockedTrophies}
-            dynamicTargets={trophyDynamicTargets}
+            achievementsState={achievementsState}
+            onOpenFichaSettings={() => openSettingsTab('ficha')}
           />
         )}
 
@@ -1565,7 +1761,7 @@ export default function App() {
           {[
             { id: 'treinar', label: activeWorkout ? 'Em Treino' : 'Treinar', icon: Dumbbell },
             { id: 'historico', label: 'Histórico', icon: History },
-            { id: 'trofeus', label: 'Troféus', icon: Trophy },
+            { id: 'trofeus', label: 'Conquistas', icon: Trophy },
             { id: 'recordes', label: 'Recordes', icon: Medal }
           ].map((item) => {
             const Icon = item.icon;
@@ -1593,6 +1789,8 @@ export default function App() {
       </nav>
 
       {/* MODAIS */}
+      <ForgeIgnitionOverlay event={ignitionOverlay} onClose={() => setIgnitionOverlay(null)} />
+
       {remoteLoaded && onboardingMode === 'v1-migration' && (
         <OnboardingModal
           mode="v1-migration"

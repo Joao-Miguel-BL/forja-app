@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Award, CheckCircle2, Download, Share2, Sparkles, TrendingUp, Trophy } from 'lucide-react';
+import { Award, CheckCircle2, Download, Share2, Sparkles, TrendingUp } from 'lucide-react';
 import { buildCardPayload, shareOrDownloadCard } from '../utils/shareCardCanvas';
+import { ForgeBadge } from './ForgeBadge';
 import { WorkoutStoryCard } from './ShareCardModal';
 
 export function PostWorkoutModal({ summary, levelInfo, onClose }) {
@@ -69,6 +70,12 @@ export function PostWorkoutModal({ summary, levelInfo, onClose }) {
             <span>Conclusão de treino</span>
             <span className="font-bold text-cyan-400">+{xpBreakdown.xpCompletion} XP</span>
           </div>
+          {(xpBreakdown.xpAchievements || 0) > 0 && (
+            <div className="flex justify-between text-zinc-300">
+              <span>Conquistas forjadas</span>
+              <span className="font-bold text-orange-300">+{xpBreakdown.xpAchievements} XP</span>
+            </div>
+          )}
         </div>
 
         {newPrsSession.length > 0 && (
@@ -93,17 +100,26 @@ export function PostWorkoutModal({ summary, levelInfo, onClose }) {
 
         {newlyUnlockedTrophies.length > 0 && (
           <div>
-            <p className="text-xs font-bold text-cyan-300 mb-2 flex items-center gap-1.5">
-              <Trophy className="w-4 h-4" />
-              Troféus Desbloqueados!
+            <p className="text-xs font-bold text-orange-400 mb-2 flex items-center gap-1.5 uppercase tracking-wider">
+              <Award className="w-4 h-4" />
+              Marcos Forjados
             </p>
             <div className="space-y-1.5">
               {newlyUnlockedTrophies.map((t) => (
                 <div
                   key={t.id}
-                  className="px-3 py-2 rounded-xl bg-cyan-950/40 border border-cyan-400/40 text-xs font-bold text-cyan-200"
+                  className="px-3 py-2 rounded-xl bg-[#09090b] border border-orange-500/35 flex items-center justify-between gap-2.5"
                 >
-                  🏆 {t.name} — <span className="font-normal text-cyan-300/80">{t.description}</span>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <ForgeBadge shape={t.shape} icon={t.icon} level={t.level} size="xs" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-black text-white truncate">{t.name}</p>
+                      <p className="text-[10px] font-bold text-orange-400">{t.tierName}</p>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-black text-emerald-400 tabular-nums shrink-0">
+                    +{t.xpGained} XP
+                  </span>
                 </div>
               ))}
             </div>

@@ -82,6 +82,76 @@
   animation: forja-slide-up 0.24s ease-out;
 }
 
+.forja-grid-plate {
+  background-color: #101114;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+@keyframes forja-hammer-strike {
+  0% {
+    transform: rotate(-42deg) translateY(-4px);
+  }
+  38% {
+    transform: rotate(3deg) translateY(1px);
+  }
+  52% {
+    transform: rotate(-12deg) translateY(-1px);
+  }
+  72% {
+    transform: rotate(-2deg) translateY(0);
+  }
+  100% {
+    transform: rotate(-18deg) translateY(-1px);
+  }
+}
+
+@keyframes forja-spark-fly {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.4);
+  }
+  25% {
+    opacity: 1;
+    transform: translate(calc(var(--sx) * 0.45), calc(var(--sy) * 0.45)) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--sx), var(--sy)) scale(0.2);
+  }
+}
+
+@keyframes forja-flame-ignite {
+  0% {
+    transform: scale(0.85);
+    filter: drop-shadow(0 0 0px rgba(249, 115, 22, 0));
+  }
+  45% {
+    transform: scale(1.22);
+    filter: drop-shadow(0 0 14px rgba(249, 115, 22, 0.95));
+  }
+  100% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 8px rgba(249, 115, 22, 0.45));
+  }
+}
+
+.animate-forja-hammer {
+  transform-origin: 82% 76%;
+  animation: forja-hammer-strike 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-forja-spark {
+  animation: forja-spark-fly 0.65s ease-out 0.24s forwards;
+  opacity: 0;
+}
+
+.animate-forja-flame-ignite {
+  animation: forja-flame-ignite 0.75s cubic-bezier(0.22, 1, 0.36, 1) 0.22s forwards;
+}
+
 .animate-forja-glow {
   animation: forja-level-glow 2.2s ease-in-out infinite;
 }

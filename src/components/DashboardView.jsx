@@ -1,25 +1,24 @@
 import React, { useState } from 'react';
 import {
   Activity,
+  Award,
   Calendar,
   Droplets,
-  Flame,
   HeartPulse,
   Play,
   Sliders,
-  Trophy,
   Zap
 } from 'lucide-react';
 import { WEEKDAYS } from '../data/muscles';
 import { calculateSplitMuscleSummary } from '../data/routines';
 import { daysAgo, getTodayWeekdayId } from '../utils/helpers';
+import { ForgeStreakCard } from './ForgeStreakCard';
 
 export function DashboardView({
   levelInfo,
   xp,
-  weeklyStats,
-  unlockedCount,
-  totalTrophies,
+  streakInfo,
+  achievementsState,
   routine,
   allExercises = [],
   splitInsights,
@@ -28,7 +27,9 @@ export function DashboardView({
   onAdjustWater,
   onOpenCardio,
   onStartWorkout,
-  onOpenFichaSettings
+  onOpenFichaSettings,
+  onOpenStreakSettings,
+  onOpenConquistas
 }) {
   const [customWaterOpen, setCustomWaterOpen] = useState(false);
   const [customWaterVal, setCustomWaterVal] = useState('250');
@@ -39,8 +40,16 @@ export function DashboardView({
   const todayScheduledSplits = splits.filter((s) => (s.weekdays || []).includes(todayWd));
 
   return (
-    <div className="space-y-5">
-      {/* CARD DE PERFIL GAMIFICADO + META SEMANAL */}
+    <div className="space-y-4">
+      {/* CARD COMPACTO DE OFENSIVA SEMANAL + CHAMA DA FORJA */}
+      {streakInfo && (
+        <ForgeStreakCard
+          streakInfo={streakInfo}
+          onOpenStreakSettings={onOpenStreakSettings}
+        />
+      )}
+
+      {/* CARD DE PERFIL GAMIFICADO */}
       <section className="forja-card rounded-3xl p-5 shadow-xl relative overflow-hidden">
         <div className="absolute -right-12 -top-12 w-48 h-48 bg-orange-500/12 rounded-full blur-3xl pointer-events-none" />
         <div className="flex items-start justify-between gap-3 relative z-10">
@@ -60,69 +69,34 @@ export function DashboardView({
             </h1>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div
-              className={`rounded-2xl px-3 py-2 text-center border ${
-                weeklyStats.hitThisWeek
-                  ? 'bg-orange-500/15 border-orange-500/40 forja-ember-glow'
-                  : 'forja-surface'
-              }`}
-            >
-              <div className="flex items-center justify-center gap-1 text-orange-400 font-black text-sm tabular-nums">
-                <Flame className="w-4 h-4 fill-orange-400" />
-                {weeklyStats.thisWeekCount}/{weeklyStats.weeklyGoal}
-              </div>
-              <p className="text-[10px] text-zinc-400 uppercase tracking-wider mt-0.5 font-bold">
-                {weeklyStats.streakWeeks > 0 ? `🔥 ${weeklyStats.streakWeeks} sem` : 'Semana'}
-              </p>
+          <button
+            type="button"
+            onClick={onOpenConquistas}
+            className="forja-surface hover:border-orange-500/45 rounded-2xl px-3.5 py-2 text-right transition"
+          >
+            <div className="flex items-center justify-end gap-1.5 text-orange-400 font-black text-sm tabular-nums">
+              <Award className="w-4 h-4" />
+              Nv. {achievementsState?.totalMasteryLevel ?? 0}
             </div>
-            <div className="forja-surface rounded-2xl px-3 py-2 text-center">
-              <div className="flex items-center justify-center gap-1 text-cyan-400 font-black text-sm tabular-nums">
-                <Trophy className="w-4 h-4" />
-                {unlockedCount}/{totalTrophies}
-              </div>
-              <p className="text-[10px] text-zinc-400 uppercase tracking-wider mt-0.5 font-bold">Troféus</p>
-            </div>
-          </div>
+            <p className="text-[10px] text-zinc-400 uppercase tracking-wider mt-0.5 font-bold tabular-nums">
+              {achievementsState?.forgedCount ?? 0} marcos
+            </p>
+          </button>
         </div>
 
         {/* BARRA DE XP */}
-        <div className="mt-4 space-y-2.5">
-          <div>
-            <div className="flex justify-between text-xs text-zinc-400 mb-1.5">
-              <span>Progresso para Nível {levelInfo.level + 1}</span>
-              <span className="font-bold text-orange-400 tabular-nums">
-                {levelInfo.currentLevelXp} / {levelInfo.nextLevelXp} XP
-              </span>
-            </div>
-            <div className="h-2.5 bg-[#070709] rounded-full overflow-hidden border border-white/[0.08]">
-              <div
-                className="h-full bg-gradient-to-r from-orange-600 via-orange-500 to-amber-400 rounded-full transition-all duration-700 shadow-[0_0_12px_rgba(249,115,22,0.65)]"
-                style={{ width: `${levelInfo.progressPct}%` }}
-              />
-            </div>
+        <div className="mt-4">
+          <div className="flex justify-between text-xs text-zinc-400 mb-1.5">
+            <span>Progresso para Nível {levelInfo.level + 1}</span>
+            <span className="font-bold text-orange-400 tabular-nums">
+              {levelInfo.currentLevelXp} / {levelInfo.nextLevelXp} XP
+            </span>
           </div>
-
-          {/* BARRA DA META SEMANAL */}
-          <div>
-            <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-              <span className="font-semibold">
-                Ofensiva Semanal ({weeklyStats.hitThisWeek ? 'Meta batida!' : `Meta: ${weeklyStats.weeklyGoal}x`})
-              </span>
-              <span className="font-bold text-zinc-300 tabular-nums">
-                {weeklyStats.thisWeekCount} de {weeklyStats.weeklyGoal} treinos
-              </span>
-            </div>
-            <div className="h-1.5 bg-[#070709] rounded-full overflow-hidden border border-white/[0.06]">
-              <div
-                className={`h-full rounded-full transition-all duration-500 ${
-                  weeklyStats.hitThisWeek
-                    ? 'bg-gradient-to-r from-emerald-500 to-emerald-400'
-                    : 'bg-gradient-to-r from-orange-500 to-amber-400'
-                }`}
-                style={{ width: `${weeklyStats.weeklyPct}%` }}
-              />
-            </div>
+          <div className="h-2.5 bg-[#070709] rounded-full overflow-hidden border border-white/[0.08]">
+            <div
+              className="h-full bg-gradient-to-r from-orange-600 via-orange-500 to-amber-400 rounded-full transition-all duration-700 shadow-[0_0_12px_rgba(249,115,22,0.65)]"
+              style={{ width: `${levelInfo.progressPct}%` }}
+            />
           </div>
         </div>
 

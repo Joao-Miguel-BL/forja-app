@@ -7,9 +7,11 @@ import {
   Layers,
   LogOut,
   Minus,
+  Pause,
   Plus,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Target,
   User,
   Volume2,
@@ -19,6 +21,7 @@ import {
 import { DEFAULT_PROFILE } from '../data/gamification';
 import { DEFAULT_TARGETS, MUSCLE_GROUPS } from '../data/muscles';
 import { generateRecommendedRoutine, normalizeRoutine } from '../data/routines';
+import { clampWeeklyGoal, getWeekKeyLocal } from '../utils/streak';
 import { RoutineBuilder } from './RoutineBuilder';
 
 export function SettingsModal({
@@ -37,14 +40,24 @@ export function SettingsModal({
   onSignOut,
   onClose
 }) {
-  const [tab, setTab] = useState(initialTab);
+  const [tab, setTab] = useState(initialTab === 'ofensiva' ? 'perfil' : initialTab);
   const [draftRoutine, setDraftRoutine] = useState(() =>
     normalizeRoutine(routine, muscleTargets, allExercises)
   );
   const [draftProfile, setDraftProfile] = useState({ ...DEFAULT_PROFILE, ...profile });
   const [draftTargets, setDraftTargets] = useState({ ...DEFAULT_TARGETS, ...muscleTargets });
 
+  const [currentWk] = useState(() => getWeekKeyLocal(new Date()));
   const goalsEnabled = draftProfile.weeklyVolumeGoalsEnabled ?? true;
+  const baselineProtectedGoal =
+    profile?.effectiveGoalWeekKey === currentWk &&
+    profile?.currentWeekProtectedGoal !== null &&
+    profile?.currentWeekProtectedGoal !== undefined
+      ? clampWeeklyGoal(profile.currentWeekProtectedGoal)
+      : clampWeeklyGoal(profile?.weeklyGoal ?? 4);
+  const selectedWeeklyGoal = clampWeeklyGoal(draftProfile.weeklyGoal ?? 4);
+  const willProtectMidWeek = selectedWeeklyGoal > baselineProtectedGoal;
+  const willApplyLowerImmediately = selectedWeeklyGoal < baselineProtectedGoal;
 
   const baseWater = Math.round((Number(draftProfile.weightKg) || 80) * 35);
   const activeWater = Math.round((Number(draftProfile.weightKg) || 80) * 40);
@@ -213,6 +226,92 @@ export function SettingsModal({
 
           {tab === 'perfil' && (
             <div className="space-y-5">
+              {/* Ofensiva e Meta Semanal */}
+              <div
+                className={`rounded-2xl p-4 space-y-3 border transition ${
+                  initialTab === 'ofensiva'
+                    ? 'bg-orange-950/20 border-orange-500/45'
+                    : 'forja-surface'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-black uppercase tracking-wider text-orange-400 flex items-center gap-1.5">
+                    <Flame className="w-3.5 h-3.5" />
+                    Ofensiva e Meta Semanal
+                  </h4>
+                  <span className="text-xs font-black text-white tabular-nums">
+                    {selectedWeeklyGoal} {selectedWeeklyGoal === 1 ? 'dia/sem' : 'dias/sem'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-7 gap-1.5">
+                  {[1, 2, 3, 4, 5, 6, 7].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setDraftProfile((p) => ({ ...p, weeklyGoal: d }))}
+                      className={`py-2.5 rounded-xl text-xs font-black border tabular-nums transition ${
+                        selectedWeeklyGoal === d
+                          ? 'bg-orange-500 text-zinc-950 border-orange-500'
+                          : 'bg-[#070709] border-white/10 text-zinc-300 hover:text-white'
+                      }`}
+                    >
+                      {d}x
+                    </button>
+                  ))}
+                </div>
+
+                {willProtectMidWeek && (
+                  <div className="p-2.5 rounded-xl bg-orange-500/10 border border-orange-500/30 text-[11px] text-orange-200 flex items-start gap-2">
+                    <ShieldCheck className="w-4 h-4 text-orange-400 shrink-0 mt-0.5" />
+                    <span>
+                      Regra segura: o visual já muda para <strong>{selectedWeeklyGoal} dias</strong>, mas nesta semana a proteção da sua ofensiva continua exigindo apenas <strong>{baselineProtectedGoal} dias</strong>. A cobrança de {selectedWeeklyGoal} dias passa a valer na próxima segunda-feira.
+                    </span>
+                  </div>
+                )}
+
+                {willApplyLowerImmediately && (
+                  <p className="text-[11px] text-emerald-300">
+                    Meta reduzida para {selectedWeeklyGoal} {selectedWeeklyGoal === 1 ? 'dia' : 'dias'}: passa a valer imediatamente nesta semana.
+                  </p>
+                )}
+
+                {/* Modo Pausa */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraftProfile((p) => ({
+                      ...p,
+                      streakPauseEnabled: !p.streakPauseEnabled
+                    }))
+                  }
+                  className={`w-full p-3 rounded-xl border flex items-center justify-between gap-2 text-left transition ${
+                    draftProfile.streakPauseEnabled
+                      ? 'bg-cyan-950/35 border-cyan-500/45'
+                      : 'bg-[#070709] border-white/[0.08] hover:border-white/15'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Pause className={`w-4 h-4 shrink-0 ${draftProfile.streakPauseEnabled ? 'text-cyan-300' : 'text-zinc-500'}`} />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-white">Modo Pausa (Viagem / Doença)</p>
+                      <p className="text-[10px] text-zinc-400">
+                        Congela sua ofensiva atual sem zerar enquanto estiver ativado.
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
+                      draftProfile.streakPauseEnabled
+                        ? 'bg-cyan-500/20 text-cyan-300'
+                        : 'bg-zinc-800 text-zinc-500'
+                    }`}
+                  >
+                    {draftProfile.streakPauseEnabled ? 'PAUSADO' : 'OFF'}
+                  </span>
+                </button>
+              </div>
+
               {/* Sexo e Objetivo */}
               <div className="space-y-3">
                 <h4 className="text-xs font-black uppercase tracking-wider text-orange-400">
@@ -267,30 +366,6 @@ export function SettingsModal({
                   <RefreshCw className="w-3.5 h-3.5" />
                   Refazer recomendação de ficha
                 </button>
-              </div>
-
-              {/* Meta Semanal para Ofensiva */}
-              <div className="space-y-2">
-                <h4 className="text-xs font-black uppercase tracking-wider text-orange-400 flex items-center gap-1.5">
-                  <Flame className="w-3.5 h-3.5" />
-                  Meta Semanal (Ofensiva)
-                </h4>
-                <div className="grid grid-cols-6 gap-1.5">
-                  {[2, 3, 4, 5, 6, 7].map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setDraftProfile((p) => ({ ...p, weeklyGoal: d }))}
-                      className={`py-2.5 rounded-xl text-xs font-black border tabular-nums transition ${
-                        (draftProfile.weeklyGoal || 4) === d
-                          ? 'bg-orange-500 text-zinc-950 border-orange-500'
-                          : 'forja-surface text-zinc-300 hover:text-white'
-                      }`}
-                    >
-                      {d}x
-                    </button>
-                  ))}
-                </div>
               </div>
 
               {/* Peso, Altura e Água */}

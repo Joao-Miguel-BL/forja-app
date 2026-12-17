@@ -35,7 +35,7 @@ export function OnboardingModal({
   const [weightKg, setWeightKg] = useState(initialProfile?.weightKg || 80);
   const [heightCm, setHeightCm] = useState(initialProfile?.heightCm || 170);
   const [frequency, setFrequency] = useState(
-    Math.min(6, Math.max(2, Number(initialProfile?.weeklyGoal) || 4))
+    Math.min(7, Math.max(1, Number(initialProfile?.weeklyGoal) || 4))
   );
 
   const recommended = useMemo(
@@ -415,14 +415,16 @@ function ProfileFieldsForm({
         </span>
       </div>
 
-      {/* Frequência Semanal */}
+      {/* Frequência Semanal (Ofensiva) */}
       <div>
         <div className="flex items-center justify-between mb-1.5">
-          <label className="text-xs font-bold text-zinc-400">Frequência Semanal</label>
-          <span className="text-xs font-black text-orange-400 tabular-nums">{frequency} dias/semana</span>
+          <label className="text-xs font-bold text-zinc-400">Meta de Dias / Semana (Ofensiva)</label>
+          <span className="text-xs font-black text-orange-400 tabular-nums">
+            {frequency} {frequency === 1 ? 'dia/semana' : 'dias/semana'}
+          </span>
         </div>
-        <div className="grid grid-cols-5 gap-1.5">
-          {[2, 3, 4, 5, 6].map((d) => (
+        <div className="grid grid-cols-7 gap-1.5">
+          {[1, 2, 3, 4, 5, 6, 7].map((d) => (
             <button
               key={d}
               type="button"
