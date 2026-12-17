@@ -9,12 +9,16 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
+      includeAssets: ['icon-192.png', 'icon-512.png', 'favicon.svg'],
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2}']
+      },
       manifest: {
         name: 'FORJA — Tracker de Treino',
         short_name: 'FORJA',
         description: 'Tracker gamificado de academia, cardio e hidratação',
-        theme_color: '#09090b',
-        background_color: '#09090b',
+        theme_color: '#070709',
+        background_color: '#070709',
         display: 'standalone',
         orientation: 'portrait',
         icons: [

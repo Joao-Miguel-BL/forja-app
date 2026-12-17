@@ -1,1 +1,87 @@
 @import "tailwindcss";
+
+@layer base {
+  html,
+  body {
+    background-color: #070709;
+    color: #f4f4f5;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+  }
+}
+
+.forja-card {
+  background-color: #101114;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.forja-surface {
+  background-color: #16181d;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.forja-ember-glow {
+  box-shadow: 0 0 28px -6px rgba(249, 115, 22, 0.42);
+}
+
+.forja-ember-btn {
+  background-image: linear-gradient(135deg, #f97316 0%, #ea580c 100%);
+  box-shadow: 0 8px 24px -6px rgba(249, 115, 22, 0.45);
+}
+
+.forja-ember-btn:hover {
+  background-image: linear-gradient(135deg, #fb923c 0%, #f97316 100%);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@keyframes forja-pop {
+  0% {
+    transform: scale(0.92);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes forja-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes forja-level-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 18px -4px rgba(249, 115, 22, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 30px -2px rgba(249, 115, 22, 0.6);
+  }
+}
+
+.animate-forja-pop {
+  animation: forja-pop 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-forja-slide {
+  animation: forja-slide-up 0.24s ease-out;
+}
+
+.animate-forja-glow {
+  animation: forja-level-glow 2.2s ease-in-out infinite;
+}

@@ -1,0 +1,379 @@
+import { RANKS, TROPHY_DEFINITIONS } from '../data/gamification';
+import { MUSCLE_LABELS, WEEKDAYS, normalizeMuscleId } from '../data/muscles';
+
+export function playTimerBeep() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    [0, 0.22].forEach((delay, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(idx === 0 ? 660 : 880, now + delay);
+      gain.gain.setValueAtTime(0.001, now + delay);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + delay + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + delay);
+      osc.stop(now + delay + 0.2);
+    });
+  } catch {
+    // Silencioso caso o navegador bloqueie áudio sem interação
+  }
+}
+
+export function getTodayKey() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getDateKeyFromIso(iso) {
+  const dt = new Date(iso);
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getTodayWeekdayId() {
+  const jsDay = new Date().getDay();
+  return WEEKDAYS.find((w) => w.jsDay === jsDay)?.id || 'seg';
+}
+
+export function getLevelInfo(xp) {
+  let level = 1;
+  let remaining = xp;
+  let needed = 500;
+  while (remaining >= needed) {
+    remaining -= needed;
+    level += 1;
+    needed = 500 + (level - 1) * 150;
+  }
+  const rank = [...RANKS].reverse().find((r) => level >= r.minLevel) || RANKS[0];
+  return {
+    level,
+    currentLevelXp: remaining,
+    nextLevelXp: needed,
+    progressPct: Math.min(100, Math.round((remaining / needed) * 100)),
+    rank
+  };
+}
+
+export function getWeekKey(dateInput) {
+  const d = new Date(dateInput);
+  const day = d.getDay();
+  const diff = d.getDate() - day + (day === 0 ? -6 : 1);
+  const monday = new Date(d.getFullYear(), d.getMonth(), diff);
+  const y = monday.getFullYear();
+  const m = String(monday.getMonth() + 1).padStart(2, '0');
+  const dd = String(monday.getDate()).padStart(2, '0');
+  return `${y}-${m}-${dd}`;
+}
+
+export function daysAgo(isoDate) {
+  if (!isoDate) return null;
+  const diffMs = Date.now() - new Date(isoDate).getTime();
+  return Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
+}
+
+export function formatDuration(seconds) {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  if (mins >= 60) {
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return `${h}h ${m}min`;
+  }
+  return `${mins}min ${secs < 10 ? '0' : ''}${secs}s`;
+}
+
+export function formatClock(seconds) {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${mins < 10 ? '0' : ''}${mins}:${secs < 10 ? '0' : ''}${secs}`;
+}
+
+export function formatDateBR(isoDate) {
+  return new Date(isoDate).toLocaleDateString('pt-BR', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+export function formatShortDateBR(isoDate) {
+  return new Date(isoDate).toLocaleDateString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit'
+  });
+}
+
+export function calculateWaterStreak(waterLogs = {}, defaultGoal = 3000) {
+  let streak = 0;
+  const cursor = new Date();
+  for (let i = 0; i < 90; i++) {
+    const y = cursor.getFullYear();
+    const m = String(cursor.getMonth() + 1).padStart(2, '0');
+    const d = String(cursor.getDate()).padStart(2, '0');
+    const key = `${y}-${m}-${d}`;
+    const log = waterLogs[key];
+    if (log && (log.ml || 0) >= (log.goal || defaultGoal)) {
+      streak += 1;
+    } else if (i > 0) {
+      break;
+    }
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
+}
+
+export function calculateWeeklyStats(history = [], weeklyGoalRaw = 4) {
+  const weeklyGoal = Math.min(7, Math.max(2, Number(weeklyGoalRaw) || 4));
+  const countsByWeek = {};
+  history.forEach((w) => {
+    const wk = getWeekKey(w.finishedAt);
+    countsByWeek[wk] = (countsByWeek[wk] || 0) + 1;
+  });
+
+  const currentWk = getWeekKey(new Date());
+  const thisWeekCount = countsByWeek[currentWk] || 0;
+  const weeklyPct = Math.min(100, Math.round((thisWeekCount / weeklyGoal) * 100));
+  const hitThisWeek = thisWeekCount >= weeklyGoal;
+
+  const weeksHitCount = Object.values(countsByWeek).filter((c) => c >= weeklyGoal).length;
+
+  let streakWeeks = 0;
+  const cursor = new Date();
+  for (let i = 0; i < 52; i++) {
+    const wk = getWeekKey(cursor);
+    const count = countsByWeek[wk] || 0;
+    if (count >= weeklyGoal) {
+      streakWeeks += 1;
+    } else if (i > 0) {
+      break;
+    }
+    cursor.setDate(cursor.getDate() - 7);
+  }
+
+  return {
+    thisWeekCount,
+    weeklyGoal,
+    weeklyPct,
+    hitThisWeek,
+    weeksHitCount,
+    streakWeeks
+  };
+}
+
+export function evaluateTrophies(
+  history,
+  cardioHistory,
+  waterLogs,
+  prCountTotal,
+  profile,
+  routineSplits = []
+) {
+  const totalWorkouts = history.length;
+  const hasFullGoalWorkout = history.some((w) => w.allGoalsMet);
+
+  const activeSplitIds = new Set((routineSplits || []).map((s) => s.id));
+  const cycleTarget = Math.max(1, activeSplitIds.size || 4);
+  const completedInRoutine =
+    activeSplitIds.size > 0
+      ? new Set(history.filter((w) => activeSplitIds.has(w.splitId)).map((w) => w.splitId)).size
+      : new Set(history.map((w) => w.splitId)).size;
+
+  const maxVolume = history.reduce((m, w) => Math.max(m, w.totalVolume || 0), 0);
+  const weekly = calculateWeeklyStats(history, profile?.weeklyGoal || 4);
+
+  // Cardio stats
+  const totalCardioSessions = cardioHistory.length;
+  const totalCardioMin = cardioHistory.reduce((sum, c) => sum + (c.durationMin || 0), 0);
+  const cardioMinByDay = {};
+  cardioHistory.forEach((c) => {
+    const dk = c.dateKey || getDateKeyFromIso(c.finishedAt);
+    cardioMinByDay[dk] = (cardioMinByDay[dk] || 0) + (c.durationMin || 0);
+  });
+  const cardioGoalMin = profile?.cardioGoalMin || 25;
+  const cardioGoalDays = Object.values(cardioMinByDay).filter((m) => m >= cardioGoalMin).length;
+
+  // Water stats
+  const waterGoalDaysList = Object.entries(waterLogs || {})
+    .filter(([, entry]) => (entry?.ml || 0) >= (entry?.goal || profile?.waterGoalMl || 3000))
+    .map(([dk]) => dk);
+  const waterGoalDays = waterGoalDaysList.length;
+
+  // Equilíbrio total: mesmo dia com musculação + cardio meta + água meta
+  const workoutDays = new Set(history.map((w) => getDateKeyFromIso(w.finishedAt)));
+  const waterGoalDaySet = new Set(waterGoalDaysList);
+  let hasEquilibrioTotal = false;
+  workoutDays.forEach((dk) => {
+    if ((cardioMinByDay[dk] || 0) >= cardioGoalMin && waterGoalDaySet.has(dk)) {
+      hasEquilibrioTotal = true;
+    }
+  });
+
+  const dynamicTargets = {
+    ciclo_completo: cycleTarget
+  };
+
+  const progressMap = {
+    primeiro_passo: Math.min(1, totalWorkouts),
+    foco_total: hasFullGoalWorkout ? 1 : 0,
+    meta_semanal: Math.min(1, weekly.weeksHitCount),
+    ciclo_completo: Math.min(cycleTarget, completedInRoutine),
+    quebra_limite: Math.min(5, prCountTotal),
+    maquina_toneladas: Math.min(10000, Math.round(maxVolume)),
+    ofensiva_ferro: Math.min(4, weekly.streakWeeks),
+    primeiro_folego: Math.min(1, totalCardioSessions),
+    cardio_em_dia: Math.min(5, cardioGoalDays),
+    coracao_de_aco: Math.min(300, Math.round(totalCardioMin)),
+    hidratacao_completa: Math.min(1, waterGoalDays),
+    fonte_inesgotavel: Math.min(7, waterGoalDays),
+    equilibrio_total: hasEquilibrioTotal ? 1 : 0
+  };
+
+  const unlocked = [];
+  TROPHY_DEFINITIONS.forEach((t) => {
+    if (t.id === 'platina_forja') return;
+    const target = dynamicTargets[t.id] ?? t.target;
+    if ((progressMap[t.id] || 0) >= target) {
+      unlocked.push(t.id);
+    }
+  });
+
+  const nonPlatinumTotal = TROPHY_DEFINITIONS.length - 1;
+  dynamicTargets.platina_forja = nonPlatinumTotal;
+  progressMap.platina_forja = unlocked.length;
+  if (unlocked.length >= nonPlatinumTotal) {
+    unlocked.push('platina_forja');
+  }
+
+  return { progressMap, unlocked, dynamicTargets };
+}
+
+export function calculateEpley1RM(weight, reps) {
+  const w = Number(weight) || 0;
+  const r = Number(reps) || 0;
+  if (w <= 0) return 0;
+  if (r <= 1) return Math.round(w * 10) / 10;
+  return Math.round(w * (1 + r / 30) * 10) / 10;
+}
+
+export function getRecordedExercises(history = [], allExercises = []) {
+  const map = new Map();
+  const libMap = new Map(allExercises.map((e) => [e.id, e]));
+
+  [...history]
+    .sort((a, b) => new Date(a.finishedAt) - new Date(b.finishedAt))
+    .forEach((w) => {
+      (w.exercises || []).forEach((ex) => {
+        const doneSets = (ex.sets || []).filter((s) => s.completed);
+        if (doneSets.length === 0) return;
+        const lib = libMap.get(ex.exerciseId);
+        const muscle = normalizeMuscleId(lib?.muscle || ex.muscle || 'peito');
+        const maxW = doneSets.reduce((m, s) => Math.max(m, parseFloat(s.weight) || 0), 0);
+        const prev = map.get(ex.exerciseId);
+        map.set(ex.exerciseId, {
+          id: ex.exerciseId,
+          name: lib?.name || ex.name,
+          muscle,
+          muscleLabel: MUSCLE_LABELS[muscle] || muscle,
+          sessionsCount: (prev?.sessionsCount || 0) + 1,
+          bestWeight: Math.max(prev?.bestWeight || 0, maxW)
+        });
+      });
+    });
+
+  return [...map.values()].sort((a, b) => b.sessionsCount - a.sessionsCount);
+}
+
+export function getExerciseEvolution(history = [], exerciseId, prs = {}) {
+  if (!exerciseId) {
+    return {
+      sessions: [],
+      summary: {
+        currentPR: 0,
+        best1RM: 0,
+        firstMaxWeight: 0,
+        lastMaxWeight: 0,
+        pctChange: null,
+        sessionsCount: 0
+      }
+    };
+  }
+
+  const sessions = [];
+  const sortedAsc = [...history].sort((a, b) => new Date(a.finishedAt) - new Date(b.finishedAt));
+
+  sortedAsc.forEach((w) => {
+    const matchingExercises = (w.exercises || []).filter((ex) => ex.exerciseId === exerciseId);
+    if (matchingExercises.length === 0) return;
+
+    let maxWeight = 0;
+    let repsAtMax = 0;
+    let best1RM = 0;
+    let totalVolume = 0;
+    let setsCount = 0;
+
+    matchingExercises.forEach((ex) => {
+      const doneSets = (ex.sets || []).filter((s) => s.completed);
+      doneSets.forEach((s) => {
+        const weight = parseFloat(s.weight) || 0;
+        const reps = parseInt(s.reps, 10) || 0;
+        setsCount += 1;
+        totalVolume += weight * reps;
+        const est = calculateEpley1RM(weight, reps);
+        if (est > best1RM) best1RM = est;
+        if (weight > maxWeight || (weight === maxWeight && reps > repsAtMax)) {
+          maxWeight = weight;
+          repsAtMax = reps;
+        }
+      });
+    });
+
+    if (setsCount > 0) {
+      sessions.push({
+        workoutId: w.id,
+        date: w.finishedAt,
+        shortDate: formatShortDateBR(w.finishedAt),
+        maxWeight: Math.round(maxWeight * 10) / 10,
+        repsAtMax,
+        estimated1RM: Math.round(best1RM * 10) / 10,
+        totalVolume: Math.round(totalVolume),
+        setsCount
+      });
+    }
+  });
+
+  const firstMaxWeight = sessions.length > 0 ? sessions[0].maxWeight : 0;
+  const lastMaxWeight = sessions.length > 0 ? sessions[sessions.length - 1].maxWeight : 0;
+  const maxHistoricalWeight = sessions.reduce((m, s) => Math.max(m, s.maxWeight), 0);
+  const currentPR = Math.max(prs[exerciseId]?.weight || 0, maxHistoricalWeight);
+  const best1RM = sessions.reduce((m, s) => Math.max(m, s.estimated1RM), 0);
+  const pctChange =
+    sessions.length >= 2 && firstMaxWeight > 0
+      ? Math.round(((lastMaxWeight - firstMaxWeight) / firstMaxWeight) * 1000) / 10
+      : null;
+
+  return {
+    sessions,
+    summary: {
+      currentPR,
+      best1RM,
+      firstMaxWeight,
+      lastMaxWeight,
+      pctChange,
+      sessionsCount: sessions.length
+    }
+  };
+}
