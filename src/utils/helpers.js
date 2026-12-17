@@ -9,21 +9,45 @@ export function playTimerBeep() {
     const ctx = new AudioCtx();
     const now = ctx.currentTime;
 
-    [0, 0.22].forEach((delay, idx) => {
+    const pulses = [
+      { delay: 0, freq: 784, dur: 0.12 },
+      { delay: 0.15, freq: 988, dur: 0.12 },
+      { delay: 0.3, freq: 1175, dur: 0.2 }
+    ];
+
+    pulses.forEach(({ delay, freq, dur }) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(idx === 0 ? 660 : 880, now + delay);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + delay);
       gain.gain.setValueAtTime(0.001, now + delay);
-      gain.gain.exponentialRampToValueAtTime(0.18, now + delay + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.16, now + delay + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + delay + dur);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(now + delay);
-      osc.stop(now + delay + 0.2);
+      osc.stop(now + delay + dur + 0.02);
     });
+
+    setTimeout(() => {
+      try {
+        ctx.close?.();
+      } catch {
+        // ignore
+      }
+    }, 800);
   } catch {
     // Silencioso caso o navegador bloqueie áudio sem interação
+  }
+}
+
+export function triggerRestVibration() {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([150, 80, 150]);
+    }
+  } catch {
+    // Silencioso em dispositivos sem suporte a vibração
   }
 }
 
@@ -295,7 +319,8 @@ export function calculateWeeklyMuscleVolume(
         defaultTarget: m.defaultTarget,
         total: 0,
         composto: 0,
-        isolado: 0
+        isolado: 0,
+        exerciseMap: new Map()
       }
     ])
   );
@@ -322,6 +347,14 @@ export function calculateWeeklyMuscleVolume(
           } else {
             entry.isolado += doneSets;
           }
+          const exKey = ex.exerciseId || ex.name;
+          const prevEx = entry.exerciseMap.get(exKey) || {
+            id: exKey,
+            name: ex.name || 'Exercício',
+            sets: 0
+          };
+          prevEx.sets += doneSets;
+          entry.exerciseMap.set(exKey, prevEx);
         });
       });
     } else if (w.muscleSets && typeof w.muscleSets === 'object') {
@@ -339,12 +372,64 @@ export function calculateWeeklyMuscleVolume(
     }
   });
 
+  const byMuscle = [...byMuscleMap.values()].map((entry) => {
+    const exercises = [...entry.exerciseMap.values()].sort((a, b) => b.sets - a.sets);
+    return {
+      id: entry.id,
+      name: entry.name,
+      shortName: entry.shortName,
+      size: entry.size,
+      region: entry.region,
+      defaultTarget: entry.defaultTarget,
+      total: entry.total,
+      composto: entry.composto,
+      isolado: entry.isolado,
+      exercises
+    };
+  });
+
   return {
     weekKey: targetWeekKey,
     workoutsCount,
     totalPhysicalSets,
-    byMuscle: [...byMuscleMap.values()]
+    byMuscle
   };
+}
+
+export function getRecentExercisesForMuscle(
+  history = [],
+  muscleId,
+  allExercises = DEFAULT_EXERCISES,
+  limit = 4
+) {
+  if (!muscleId) return [];
+  const normTarget = normalizeMuscleId(muscleId);
+  const sortedDesc = [...(history || [])].sort(
+    (a, b) => new Date(b.finishedAt) - new Date(a.finishedAt)
+  );
+  const seen = new Map();
+
+  for (const w of sortedDesc) {
+    for (const ex of w.exercises || []) {
+      const doneSets = (ex.sets || []).filter((s) => s.completed).length;
+      if (doneSets === 0) continue;
+      const meta = getExerciseMeta(ex, allExercises);
+      if (!meta.primarios.includes(normTarget)) continue;
+      const key = ex.exerciseId || ex.name;
+      if (!seen.has(key)) {
+        seen.set(key, {
+          id: key,
+          name: ex.name,
+          sets: doneSets,
+          date: w.finishedAt
+        });
+      }
+      if (seen.size >= limit) {
+        return [...seen.values()];
+      }
+    }
+  }
+  return [...seen.values()];
 }
 
 export function getRecordedExercises(history = [], allExercises = []) {
@@ -456,4 +541,109 @@ export function getExerciseEvolution(history = [], exerciseId, prs = {}) {
       sessionsCount: sessions.length
     }
   };
+}
+
+export function parseRepRangeCeiling(repRange) {
+  if (!repRange || typeof repRange !== 'string') return null;
+  if (/s\b|seg/i.test(repRange)) return null;
+  const nums = repRange.match(/\d+/g);
+  if (!nums || nums.length === 0) return null;
+  const parsed = nums.map((n) => parseInt(n, 10)).filter((n) => n > 0 && n <= 100);
+  if (parsed.length === 0) return null;
+  return Math.max(...parsed);
+}
+
+export function suggestWeightIncrement(lastWeight) {
+  const w = Number(lastWeight) || 0;
+  const increment = w < 15 ? 1 : w < 50 ? 2 : 2.5;
+  const formatted = Number.isInteger(increment)
+    ? String(increment)
+    : increment.toFixed(1).replace('.', ',');
+  return {
+    increment,
+    incrementLabel: `+${formatted}kg`
+  };
+}
+
+export function evaluateProgressionAlert(exercise, history = []) {
+  if (!exercise?.exerciseId || !Array.isArray(history) || history.length === 0) {
+    return null;
+  }
+
+  const sortedDesc = [...history].sort(
+    (a, b) => new Date(b.finishedAt) - new Date(a.finishedAt)
+  );
+
+  const sessions = [];
+  for (const w of sortedDesc) {
+    const matches = (w.exercises || []).filter((e) => e.exerciseId === exercise.exerciseId);
+    if (matches.length === 0) continue;
+    const doneSets = matches.flatMap((m) =>
+      (m.sets || [])
+        .filter((s) => s.completed)
+        .map((s) => ({
+          weight: parseFloat(s.weight) || 0,
+          reps: parseInt(s.reps, 10) || 0
+        }))
+        .filter((s) => s.reps > 0)
+    );
+    if (doneSets.length > 0) {
+      sessions.push(doneSets);
+    }
+    if (sessions.length >= 2) break;
+  }
+
+  if (sessions.length === 0) return null;
+
+  const ceil = parseRepRangeCeiling(exercise.repRange);
+  const latest = sessions[0];
+  const latestMinW = Math.min(...latest.map((s) => s.weight));
+  const latestMaxW = Math.max(...latest.map((s) => s.weight));
+
+  if (latestMinW <= 0) return null;
+
+  if (ceil !== null) {
+    const plannedCount = Math.max(1, exercise.sets?.length || 1);
+    const hitCount = latest.length >= plannedCount;
+    const hitCeilingAll = latest.every((s) => s.reps >= ceil);
+    const heldOrIncreasedInside = latest.every((s) => s.weight >= latest[0].weight);
+    const heldOrIncreasedVsPrev =
+      sessions.length < 2 ||
+      latestMaxW >= Math.max(...sessions[1].map((s) => s.weight));
+
+    if (hitCount && hitCeilingAll && heldOrIncreasedInside && heldOrIncreasedVsPrev) {
+      const { increment, incrementLabel } = suggestWeightIncrement(latestMaxW);
+      return {
+        ready: true,
+        lastWeight: latestMaxW,
+        increment,
+        incrementLabel
+      };
+    }
+    return null;
+  }
+
+  // Sem faixa definida: >= 12 reps em todas as séries válidas nas últimas 2 sessões seguidas com a mesma carga
+  if (sessions.length < 2) return null;
+  const prev = sessions[1];
+  const prevMinW = Math.min(...prev.map((s) => s.weight));
+  const prevMaxW = Math.max(...prev.map((s) => s.weight));
+  const latestAll12 = latest.every((s) => s.reps >= 12 && s.weight > 0);
+  const prevAll12 = prev.every((s) => s.reps >= 12 && s.weight > 0);
+  const sameLoad =
+    prevMinW > 0 &&
+    Math.abs(latestMaxW - prevMaxW) <= 0.5 &&
+    Math.abs(latestMinW - prevMinW) <= 0.5;
+
+  if (latestAll12 && prevAll12 && sameLoad) {
+    const { increment, incrementLabel } = suggestWeightIncrement(latestMaxW);
+    return {
+      ready: true,
+      lastWeight: latestMaxW,
+      increment,
+      incrementLabel
+    };
+  }
+
+  return null;
 }

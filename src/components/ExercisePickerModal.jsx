@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Plus, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, HelpCircle, Plus, Search, X } from 'lucide-react';
 import { getExerciseMeta } from '../data/exercises';
 import { MUSCLE_GROUPS, MUSCLE_LABELS, normalizeMuscleId } from '../data/muscles';
 
@@ -12,6 +12,7 @@ export function ExercisePickerModal({
   allExercises = [],
   onSelect,
   onCreateCustom,
+  onOpenGuide,
   onClose,
   zIndexClass = 'z-[60]'
 }) {
@@ -208,53 +209,68 @@ export function ExercisePickerModal({
             filtered.map((ex) => {
               const { primarios, secundarios, tipo, muscle } = ex.meta;
               return (
-                <button
+                <div
                   key={ex.id}
-                  type="button"
-                  onClick={() =>
-                    onSelect({
-                      ...ex,
-                      muscle,
-                      primarios,
-                      secundarios,
-                      tipo
-                    })
-                  }
-                  className="w-full p-3.5 rounded-2xl forja-surface hover:border-orange-500/40 flex items-center justify-between gap-3 text-left transition"
+                  className="w-full p-3.5 rounded-2xl forja-surface hover:border-orange-500/40 flex items-center justify-between gap-2 transition"
                 >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <p className="text-sm font-bold text-white leading-snug">{ex.name}</p>
-                      <span
-                        className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-md border ${
-                          tipo === 'composto'
-                            ? 'bg-orange-500/15 border-orange-500/35 text-orange-300'
-                            : 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300'
-                        }`}
-                      >
-                        {tipo === 'composto' ? 'Composto' : 'Isolado'}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1 mt-1.5">
-                      {primarios.map((pId) => (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSelect({
+                        ...ex,
+                        muscle,
+                        primarios,
+                        secundarios,
+                        tipo
+                      })
+                    }
+                    className="flex-1 flex items-center justify-between gap-3 text-left min-w-0"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="text-sm font-bold text-white leading-snug">{ex.name}</p>
                         <span
-                          key={pId}
-                          className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-orange-500/15 text-orange-300 border border-orange-500/25"
+                          className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-md border ${
+                            tipo === 'composto'
+                              ? 'bg-orange-500/15 border-orange-500/35 text-orange-300'
+                              : 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300'
+                          }`}
                         >
-                          {MUSCLE_LABELS[pId] || pId}
+                          {tipo === 'composto' ? 'Composto' : 'Isolado'}
                         </span>
-                      ))}
-                    </div>
+                      </div>
 
-                    {secundarios.length > 0 && (
-                      <p className="text-[10px] text-zinc-500 mt-1">
-                        Auxiliares: {secundarios.map((sId) => MUSCLE_LABELS[sId] || sId).join(', ')}
-                      </p>
-                    )}
-                  </div>
-                  <Plus className="w-5 h-5 text-orange-400 shrink-0" />
-                </button>
+                      <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                        {primarios.map((pId) => (
+                          <span
+                            key={pId}
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-orange-500/15 text-orange-300 border border-orange-500/25"
+                          >
+                            {MUSCLE_LABELS[pId] || pId}
+                          </span>
+                        ))}
+                      </div>
+
+                      {secundarios.length > 0 && (
+                        <p className="text-[10px] text-zinc-500 mt-1">
+                          Auxiliares: {secundarios.map((sId) => MUSCLE_LABELS[sId] || sId).join(', ')}
+                        </p>
+                      )}
+                    </div>
+                    <Plus className="w-5 h-5 text-orange-400 shrink-0" />
+                  </button>
+
+                  {onOpenGuide && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenGuide(ex)}
+                      className="p-2 rounded-xl bg-[#070709] border border-white/10 text-zinc-400 hover:text-orange-400 shrink-0 transition"
+                      title="Ver guia de execução"
+                    >
+                      <HelpCircle className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               );
             })
           )}

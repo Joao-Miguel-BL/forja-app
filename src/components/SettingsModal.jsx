@@ -11,9 +11,12 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Scale,
   ShieldCheck,
+  Sun,
   Target,
   User,
+  Vibrate,
   Volume2,
   X,
   Zap
@@ -34,6 +37,10 @@ export function SettingsModal({
   soundEnabled,
   user,
   onCreateCustomExercise,
+  onOpenGuide,
+  onOpenShareRoutine,
+  onOpenImportRoutine,
+  onOpenBodyMetrics,
   onToggleAutoRest,
   onToggleSound,
   onSave,
@@ -134,6 +141,9 @@ export function SettingsModal({
               allExercises={allExercises}
               onChange={setDraftRoutine}
               onCreateCustomExercise={onCreateCustomExercise}
+              onOpenGuide={onOpenGuide}
+              onOpenShareRoutine={onOpenShareRoutine}
+              onOpenImportRoutine={onOpenImportRoutine}
             />
           )}
 
@@ -434,6 +444,17 @@ export function SettingsModal({
                     />
                   </div>
                 </div>
+
+                {onOpenBodyMetrics && (
+                  <button
+                    type="button"
+                    onClick={onOpenBodyMetrics}
+                    className="w-full py-2.5 px-3 rounded-xl forja-surface hover:border-cyan-400/45 text-xs font-bold text-cyan-300 flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Scale className="w-3.5 h-3.5" />
+                    Abrir histórico de peso e medidas corporais
+                  </button>
+                )}
               </div>
 
               {/* Meta de Cardio */}
@@ -613,7 +634,10 @@ export function SettingsModal({
 
                 <button
                   type="button"
-                  onClick={onToggleSound}
+                  onClick={() => {
+                    setDraftProfile((p) => ({ ...p, soundEnabled: !soundEnabled }));
+                    onToggleSound();
+                  }}
                   className="w-full p-3.5 rounded-2xl forja-surface flex items-center justify-between"
                 >
                   <span className="flex items-center gap-2 text-xs font-bold text-zinc-200">
@@ -626,6 +650,56 @@ export function SettingsModal({
                     }`}
                   >
                     {soundEnabled ? 'ATIVO' : 'OFF'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraftProfile((p) => ({
+                      ...p,
+                      keepScreenAwake: !(p.keepScreenAwake ?? true)
+                    }))
+                  }
+                  className="w-full p-3.5 rounded-2xl forja-surface flex items-center justify-between"
+                >
+                  <span className="flex items-center gap-2 text-xs font-bold text-zinc-200">
+                    <Sun className="w-4 h-4 text-orange-400" />
+                    Manter tela acesa durante o treino
+                  </span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-black ${
+                      (draftProfile.keepScreenAwake ?? true)
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-zinc-800 text-zinc-500'
+                    }`}
+                  >
+                    {(draftProfile.keepScreenAwake ?? true) ? 'ATIVO' : 'OFF'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraftProfile((p) => ({
+                      ...p,
+                      vibrateOnRestEnd: !(p.vibrateOnRestEnd ?? true)
+                    }))
+                  }
+                  className="w-full p-3.5 rounded-2xl forja-surface flex items-center justify-between"
+                >
+                  <span className="flex items-center gap-2 text-xs font-bold text-zinc-200">
+                    <Vibrate className="w-4 h-4 text-amber-400" />
+                    Vibrar celular ao finalizar descanso
+                  </span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-black ${
+                      (draftProfile.vibrateOnRestEnd ?? true)
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-zinc-800 text-zinc-500'
+                    }`}
+                  >
+                    {(draftProfile.vibrateOnRestEnd ?? true) ? 'ATIVO' : 'OFF'}
                   </span>
                 </button>
               </div>

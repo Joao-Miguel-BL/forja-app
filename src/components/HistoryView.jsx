@@ -3,6 +3,7 @@ import {
   Calendar,
   ChevronDown,
   ChevronUp,
+  Droplets,
   History,
   LineChart,
   RefreshCw,
@@ -12,18 +13,37 @@ import {
 } from 'lucide-react';
 import { MUSCLE_LABELS } from '../data/muscles';
 import { formatDateBR, formatDuration, getDateKeyFromIso } from '../utils/helpers';
+import { BodyMetricsPanel } from './BodyMetricsPanel';
 import { ExerciseEvolutionView } from './ExerciseEvolutionView';
+import { MonthlyReportPanel } from './MonthlyReportPanel';
+import { MuscleHeatMap } from './MuscleHeatMap';
 import { WeeklyVolumePanel } from './WeeklyVolumePanel';
+
+const EVOLUTION_SUBTABS = [
+  { id: 'musculos', label: 'Músculos' },
+  { id: 'cargas', label: 'Cargas' },
+  { id: 'corpo', label: 'Corpo' },
+  { id: 'mensal', label: 'Mensal' }
+];
 
 export function HistoryView({
   history,
   cardioHistory,
   waterLogs,
+  bodyLogs = [],
   allExercises,
   prs,
   exerciseNotes,
   muscleTargets,
+  profile,
+  levelInfo,
   weeklyVolumeGoalsEnabled = true,
+  section: controlledSection,
+  onSectionChange,
+  evolutionTab: controlledEvoTab,
+  onEvolutionTabChange,
+  onSaveBodyLog,
+  onDeleteBodyLog,
   onToggleWeeklyGoals,
   onOpenWeeklyTargetsSettings,
   onRepeat,
@@ -31,7 +51,18 @@ export function HistoryView({
   onDeleteWorkout,
   onDeleteCardio
 }) {
-  const [section, setSection] = useState('registros'); // 'registros' | 'evolucao'
+  const [internalSection, setInternalSection] = useState('registros'); // 'registros' | 'evolucao'
+  const section = controlledSection || internalSection;
+  const setSection = (val) => {
+    setInternalSection(val);
+    onSectionChange?.(val);
+  };
+  const [internalEvoTab, setInternalEvoTab] = useState('musculos');
+  const evolutionTab = controlledEvoTab || internalEvoTab;
+  const setEvolutionTab = (val) => {
+    setInternalEvoTab(val);
+    onEvolutionTabChange?.(val);
+  };
   const [filter, setFilter] = useState('todos'); // 'todos' | 'musculacao' | 'cardio'
   const [expandedId, setExpandedId] = useState(null);
 
@@ -53,9 +84,12 @@ export function HistoryView({
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h2 className="text-xl font-black text-white">Histórico & Evolução</h2>
-          <p className="text-xs text-zinc-400">
-            💧 Meta de água batida em <span className="text-cyan-400 font-bold tabular-nums">{waterDaysHitCount}</span>{' '}
-            dia(s)
+          <p className="text-xs text-zinc-400 flex items-center gap-1.5 mt-0.5">
+            <Droplets className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            <span>
+              Meta de água batida em{' '}
+              <span className="text-cyan-400 font-bold tabular-nums">{waterDaysHitCount}</span> dia(s)
+            </span>
           </p>
         </div>
 
@@ -84,15 +118,68 @@ export function HistoryView({
 
       {section === 'evolucao' ? (
         <div className="space-y-4">
-          <WeeklyVolumePanel
-            history={history}
-            allExercises={allExercises}
-            muscleTargets={muscleTargets}
-            goalsEnabled={weeklyVolumeGoalsEnabled}
-            onToggleGoalsEnabled={onToggleWeeklyGoals}
-            onOpenTargetsSettings={onOpenWeeklyTargetsSettings}
-          />
-          <ExerciseEvolutionView history={history} allExercises={allExercises} prs={prs} />
+          <div className="border-b border-white/[0.08] flex items-center gap-5 overflow-x-auto">
+            {EVOLUTION_SUBTABS.map((st) => {
+              const active = evolutionTab === st.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => setEvolutionTab(st.id)}
+                  className={`pb-2.5 text-xs font-black uppercase tracking-wider whitespace-nowrap border-b-2 transition ${
+                    active
+                      ? 'border-orange-500 text-white'
+                      : 'border-transparent text-zinc-500 hover:text-zinc-300'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {evolutionTab === 'musculos' && (
+            <div className="space-y-4">
+              <MuscleHeatMap
+                history={history}
+                allExercises={allExercises}
+                muscleTargets={muscleTargets}
+                goalsEnabled={weeklyVolumeGoalsEnabled}
+              />
+              <WeeklyVolumePanel
+                history={history}
+                allExercises={allExercises}
+                muscleTargets={muscleTargets}
+                goalsEnabled={weeklyVolumeGoalsEnabled}
+                onToggleGoalsEnabled={onToggleWeeklyGoals}
+                onOpenTargetsSettings={onOpenWeeklyTargetsSettings}
+              />
+            </div>
+          )}
+
+          {evolutionTab === 'cargas' && (
+            <ExerciseEvolutionView history={history} allExercises={allExercises} prs={prs} />
+          )}
+
+          {evolutionTab === 'corpo' && (
+            <BodyMetricsPanel
+              bodyLogs={bodyLogs}
+              currentProfileWeight={profile?.weightKg || 80}
+              onSaveBodyLog={onSaveBodyLog}
+              onDeleteBodyLog={onDeleteBodyLog}
+            />
+          )}
+
+          {evolutionTab === 'mensal' && (
+            <MonthlyReportPanel
+              history={history}
+              cardioHistory={cardioHistory}
+              waterLogs={waterLogs}
+              prs={prs}
+              allExercises={allExercises}
+              levelInfo={levelInfo}
+            />
+          )}
         </div>
       ) : (
         <>
@@ -142,8 +229,9 @@ export function HistoryView({
                           </span>
                           <h3 className="font-extrabold text-sm text-white">{item.modalityName}</h3>
                           {waterHit && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                              💧 Água OK
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                              <Droplets className="w-3 h-3 text-cyan-400" />
+                              Água OK
                             </span>
                           )}
                         </div>
@@ -199,8 +287,9 @@ export function HistoryView({
                             </span>
                           )}
                           {waterHit && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                              💧 Água OK
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                              <Droplets className="w-3 h-3 text-cyan-400" />
+                              Água OK
                             </span>
                           )}
                         </div>

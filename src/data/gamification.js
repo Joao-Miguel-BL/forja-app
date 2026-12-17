@@ -19,6 +19,9 @@ export const DEFAULT_PROFILE = {
   bestStreak: 0,
   restLargeSec: 120,
   restSmallSec: 60,
+  keepScreenAwake: true,
+  vibrateOnRestEnd: true,
+  soundEnabled: true,
   weeklyVolumeGoalsEnabled: true,
   profileV2Completed: false
 };

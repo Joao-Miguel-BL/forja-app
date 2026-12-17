@@ -3,7 +3,9 @@ import {
   Activity,
   Award,
   Calendar,
+  ChevronRight,
   Droplets,
+  Flame,
   HeartPulse,
   Play,
   Sliders,
@@ -19,6 +21,7 @@ export function DashboardView({
   xp,
   streakInfo,
   achievementsState,
+  weeklyMuscleSummary,
   routine,
   allExercises = [],
   splitInsights,
@@ -29,7 +32,8 @@ export function DashboardView({
   onStartWorkout,
   onOpenFichaSettings,
   onOpenStreakSettings,
-  onOpenConquistas
+  onOpenConquistas,
+  onOpenHeatMap
 }) {
   const [customWaterOpen, setCustomWaterOpen] = useState(false);
   const [customWaterVal, setCustomWaterVal] = useState('250');
@@ -38,6 +42,7 @@ export function DashboardView({
   const scheduleMode = routine?.scheduleMode === 'weekdays' ? 'weekdays' : 'cycle';
   const todayWd = getTodayWeekdayId();
   const todayScheduledSplits = splits.filter((s) => (s.weekdays || []).includes(todayWd));
+  const activeMusclesThisWeek = (weeklyMuscleSummary?.byMuscle || []).filter((m) => m.total > 0).length;
 
   return (
     <div className="space-y-4">
@@ -50,9 +55,8 @@ export function DashboardView({
       )}
 
       {/* CARD DE PERFIL GAMIFICADO */}
-      <section className="forja-card rounded-3xl p-5 shadow-xl relative overflow-hidden">
-        <div className="absolute -right-12 -top-12 w-48 h-48 bg-orange-500/12 rounded-full blur-3xl pointer-events-none" />
-        <div className="flex items-start justify-between gap-3 relative z-10">
+      <section className="forja-card rounded-2xl p-4 sm:p-5 relative overflow-hidden">
+        <div className="flex items-start justify-between gap-3">
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <span
@@ -170,8 +174,8 @@ export function DashboardView({
       <section className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         {/* CARD HIDRATAÇÃO DIÁRIA */}
         <div
-          className={`forja-card rounded-3xl p-4 relative overflow-hidden transition ${
-            todayWater.hit ? 'border-emerald-500/50 shadow-lg shadow-emerald-500/10' : 'border-cyan-500/25'
+          className={`forja-card rounded-2xl p-4 relative overflow-hidden transition ${
+            todayWater.hit ? 'border-emerald-500/50' : 'border-cyan-500/25'
           }`}
         >
           <div className="flex items-center justify-between gap-2">
@@ -182,7 +186,14 @@ export function DashboardView({
               <div>
                 <h3 className="text-sm font-extrabold text-white leading-tight">Hidratação</h3>
                 <p className="text-[11px] text-zinc-400">
-                  {todayWater.streak > 0 ? `🔥 ${todayWater.streak}d seguidos` : 'Meta diária (+50 XP)'}
+                  {todayWater.streak > 0 ? (
+                    <span className="inline-flex items-center gap-1 tabular-nums">
+                      <Flame className="w-3 h-3 text-cyan-400" />
+                      {todayWater.streak}d seguidos
+                    </span>
+                  ) : (
+                    'Meta diária (+50 XP)'
+                  )}
                 </p>
               </div>
             </div>
@@ -272,8 +283,8 @@ export function DashboardView({
 
         {/* CARD CARDIO DIÁRIO */}
         <div
-          className={`forja-card rounded-3xl p-4 relative overflow-hidden flex flex-col justify-between transition ${
-            todayCardio.hit ? 'border-emerald-500/50 shadow-lg shadow-emerald-500/10' : 'border-rose-500/25'
+          className={`forja-card rounded-2xl p-4 relative overflow-hidden flex flex-col justify-between transition ${
+            todayCardio.hit ? 'border-emerald-500/50' : 'border-rose-500/25'
           }`}
         >
           <div>
@@ -325,6 +336,32 @@ export function DashboardView({
           </button>
         </div>
       </section>
+
+      {/* ATALHO COMPACTO PARA O MAPA DE CALOR MUSCULAR */}
+      {onOpenHeatMap && (
+        <button
+          type="button"
+          onClick={onOpenHeatMap}
+          className="w-full forja-grid-plate hover:border-orange-500/45 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-left transition"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-orange-500/15 border border-orange-500/35 flex items-center justify-center text-orange-400 shrink-0">
+              <Activity className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-black text-white">Mapa de Calor Muscular da Semana</p>
+              <p className="text-[11px] text-zinc-400 tabular-nums truncate">
+                {activeMusclesThisWeek}/12 músculos ativados •{' '}
+                {weeklyMuscleSummary?.totalPhysicalSets || 0} séries concluídas
+              </p>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 text-[11px] font-black text-orange-400 shrink-0">
+            Ver mapa
+            <ChevronRight className="w-3.5 h-3.5" />
+          </span>
+        </button>
+      )}
 
       {/* CABEÇALHO MUSCULAÇÃO */}
       <div className="flex items-center justify-between pt-1">

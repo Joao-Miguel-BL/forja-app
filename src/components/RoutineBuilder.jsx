@@ -8,10 +8,13 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
   Dumbbell,
+  HelpCircle,
   Minus,
   Plus,
   RefreshCw,
+  Share2,
   Sparkles,
   Trash2
 } from 'lucide-react';
@@ -27,7 +30,15 @@ import {
 } from '../data/routines';
 import { ExercisePickerModal } from './ExercisePickerModal';
 
-export function RoutineBuilder({ routine, allExercises = [], onChange, onCreateCustomExercise }) {
+export function RoutineBuilder({
+  routine,
+  allExercises = [],
+  onChange,
+  onCreateCustomExercise,
+  onOpenGuide,
+  onOpenShareRoutine,
+  onOpenImportRoutine
+}) {
   const splits = useMemo(() => routine?.splits || [], [routine?.splits]);
   const scheduleMode = routine?.scheduleMode === 'weekdays' ? 'weekdays' : 'cycle';
   const [expandedSplitId, setExpandedSplitId] = useState(splits[0]?.id || null);
@@ -240,6 +251,32 @@ export function RoutineBuilder({ routine, allExercises = [], onChange, onCreateC
             : 'Vincula treinos de Segunda a Domingo e destaca o treino do dia atual no Dashboard.'}
         </p>
       </div>
+
+      {/* Compartilhar / Importar Ficha */}
+      {(onOpenShareRoutine || onOpenImportRoutine) && (
+        <div className="grid grid-cols-2 gap-2">
+          {onOpenShareRoutine && (
+            <button
+              type="button"
+              onClick={() => onOpenShareRoutine(routine)}
+              className="py-2.5 px-3 rounded-xl forja-surface hover:border-orange-500/45 text-xs font-bold text-zinc-200 flex items-center justify-center gap-1.5 transition"
+            >
+              <Share2 className="w-3.5 h-3.5 text-orange-400" />
+              Compartilhar Ficha
+            </button>
+          )}
+          {onOpenImportRoutine && (
+            <button
+              type="button"
+              onClick={onOpenImportRoutine}
+              className="py-2.5 px-3 rounded-xl forja-surface hover:border-orange-500/45 text-xs font-bold text-zinc-200 flex items-center justify-center gap-1.5 transition"
+            >
+              <Download className="w-3.5 h-3.5 text-cyan-400" />
+              Importar Ficha
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Modelos rápidos de 1 toque */}
       <div className="space-y-1.5">
@@ -555,6 +592,16 @@ export function RoutineBuilder({ routine, allExercises = [], onChange, onCreateC
                                 </div>
 
                                 <div className="flex items-center gap-0.5 shrink-0">
+                                  {onOpenGuide && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenGuide(ex)}
+                                      className="p-1.5 rounded-lg text-zinc-400 hover:text-orange-400"
+                                      title="Guia visual de execução"
+                                    >
+                                      <HelpCircle className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => moveExerciseInSplit(split, exIdx, -1)}
@@ -676,6 +723,7 @@ export function RoutineBuilder({ routine, allExercises = [], onChange, onCreateC
           allExercises={allExercises}
           onSelect={handleSelectExerciseFromPicker}
           onCreateCustom={onCreateCustomExercise}
+          onOpenGuide={onOpenGuide}
           onClose={() => setPickerContext(null)}
           zIndexClass="z-[70]"
         />

@@ -30,17 +30,21 @@ import { calculateSplitMuscleSummary, createLegacyV1Routine, normalizeRoutine } 
 import { evaluateAllAchievements, getAchievementXpDelta } from './data/achievements';
 import {
   calculateWaterStreak,
+  calculateWeeklyMuscleVolume,
   getDateKeyFromIso,
   getLevelInfo,
   getTodayKey,
   parseDefaultRepFromRange,
-  playTimerBeep
+  playTimerBeep,
+  triggerRestVibration
 } from './utils/helpers';
+import { decodeRoutineFromShare } from './utils/routineShare';
 import { applyWeeklyGoalUpdate, calculateForgeStreak } from './utils/streak';
 import { ActiveWorkoutView } from './components/ActiveWorkoutView';
 import { CardioModal } from './components/CardioModal';
 import { DashboardView } from './components/DashboardView';
 import { ExerciseEvolutionModal } from './components/ExerciseEvolutionView';
+import { ExerciseGuideModal } from './components/ExerciseGuideModal';
 import { ExercisePickerModal } from './components/ExercisePickerModal';
 import { ForgeBadge } from './components/ForgeBadge';
 import { ForgeIgnitionOverlay } from './components/ForgeStreakCard';
@@ -50,6 +54,7 @@ import { OnboardingModal } from './components/OnboardingModal';
 import { PostWorkoutModal } from './components/PostWorkoutModal';
 import { RecordsView } from './components/RecordsView';
 import { RestTimerBar } from './components/RestTimerBar';
+import { RoutineShareModal } from './components/RoutineShareModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ShareCardModal } from './components/ShareCardModal';
 import { TrophiesView } from './components/TrophiesView';
@@ -71,6 +76,7 @@ export default function App() {
   const [history, setHistory] = useState([]);
   const [cardioHistory, setCardioHistory] = useState([]);
   const [waterLogs, setWaterLogs] = useState({});
+  const [bodyLogs, setBodyLogs] = useState([]);
   const [activeWorkout, setActiveWorkout] = useState(null);
   const [customExercises, setCustomExercises] = useState([]);
   const [muscleTargets, setMuscleTargets] = useState(DEFAULT_TARGETS);
@@ -88,7 +94,11 @@ export default function App() {
 
   // Navegação e Modais
   const [activeTab, setActiveTab] = useState('treinar'); // 'treinar' | 'historico' | 'trofeus' | 'recordes'
+  const [historySection, setHistorySection] = useState('registros'); // 'registros' | 'evolucao'
+  const [evolutionSubTab, setEvolutionSubTab] = useState('musculos'); // 'musculos' | 'cargas' | 'corpo' | 'mensal'
   const [pickerState, setPickerState] = useState(null); // null | { mode: 'add' | 'replace', targetUid?, initialMuscle? }
+  const [guideExercise, setGuideExercise] = useState(null);
+  const [routineShareModal, setRoutineShareModal] = useState(null); // null | { mode, routine?, initialImportData? }
   const [finishChoiceModal, setFinishChoiceModal] = useState(null);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState('ficha');
@@ -108,8 +118,11 @@ export default function App() {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [showTimerExpanded, setShowTimerExpanded] = useState(false);
 
-  // Duração do treino ativo
+  // Duração do treino ativo & Wake Lock
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
+  const wakeLockRef = useRef(null);
+  const pendingImportHandledRef = useRef(false);
 
   const todayKey = getTodayKey();
 
@@ -149,6 +162,7 @@ export default function App() {
         setHistory([]);
         setCardioHistory([]);
         setWaterLogs({});
+        setBodyLogs([]);
         setActiveWorkout(null);
         setCustomExercises([]);
         setMuscleTargets(DEFAULT_TARGETS);
@@ -182,6 +196,7 @@ export default function App() {
           if (Array.isArray(data.history)) setHistory(data.history);
           if (Array.isArray(data.cardioHistory)) setCardioHistory(data.cardioHistory);
           if (data.waterLogs) setWaterLogs(data.waterLogs);
+          if (Array.isArray(data.bodyLogs)) setBodyLogs(data.bodyLogs);
           if (data.activeWorkout !== undefined) setActiveWorkout(data.activeWorkout);
           if (Array.isArray(data.customExercises)) setCustomExercises(data.customExercises);
           if (data.muscleTargets) setMuscleTargets({ ...DEFAULT_TARGETS, ...data.muscleTargets });
@@ -215,6 +230,7 @@ export default function App() {
             bestStreak: retroStreak.bestStreak
           };
           setProfile(mergedProfile);
+          setSoundEnabled(mergedProfile.soundEnabled ?? true);
           setRoutine(resolvedRoutine);
 
           if (data.achievementLevels && typeof data.achievementLevels === 'object') {
@@ -294,6 +310,7 @@ export default function App() {
             history,
             cardioHistory,
             waterLogs,
+            bodyLogs,
             activeWorkout,
             customExercises,
             muscleTargets,
@@ -321,6 +338,7 @@ export default function App() {
       history,
       cardioHistory,
       waterLogs,
+      bodyLogs,
       activeWorkout,
       customExercises,
       muscleTargets,
@@ -354,13 +372,80 @@ export default function App() {
       const finishTimer = setTimeout(() => {
         setRestRunning(false);
         if (soundEnabled) playTimerBeep();
+        if (profile.vibrateOnRestEnd ?? true) triggerRestVibration();
         pushToast('Descanso finalizado!', 'Bora pra próxima série!', 'orange');
       }, 0);
       return () => clearTimeout(finishTimer);
     }
     const t = setTimeout(() => setRestSeconds((s) => Math.max(0, s - 1)), 1000);
     return () => clearTimeout(t);
-  }, [restRunning, restSeconds, soundEnabled, pushToast]);
+  }, [restRunning, restSeconds, soundEnabled, profile.vibrateOnRestEnd, pushToast]);
+
+  // Wake Lock API — mantém a tela acesa durante o treino ativo
+  useEffect(() => {
+    const shouldKeepAwake = Boolean(activeWorkout) && (profile.keepScreenAwake ?? true);
+    let cancelled = false;
+
+    const releaseWakeLock = async () => {
+      const current = wakeLockRef.current;
+      wakeLockRef.current = null;
+      if (current) {
+        try {
+          await current.release();
+        } catch {
+          // ignore
+        }
+      }
+      if (!cancelled) setWakeLockActive(false);
+    };
+
+    const requestWakeLock = async () => {
+      if (
+        !shouldKeepAwake ||
+        typeof navigator === 'undefined' ||
+        !navigator.wakeLock?.request ||
+        (typeof document !== 'undefined' && document.visibilityState !== 'visible')
+      ) {
+        return;
+      }
+      try {
+        const sentinel = await navigator.wakeLock.request('screen');
+        if (cancelled) {
+          await sentinel.release();
+          return;
+        }
+        wakeLockRef.current = sentinel;
+        setWakeLockActive(true);
+        sentinel.addEventListener('release', () => {
+          if (!cancelled) setWakeLockActive(false);
+        });
+      } catch {
+        if (!cancelled) setWakeLockActive(false);
+      }
+    };
+
+    if (!shouldKeepAwake) {
+      releaseWakeLock();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    requestWakeLock();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        requestWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      releaseWakeLock();
+    };
+  }, [activeWorkout, profile.keepScreenAwake]);
 
   const startRestTimer = useCallback((seconds, label = 'Descanso') => {
     setRestTotal(seconds);
@@ -376,12 +461,39 @@ export default function App() {
     () => [...DEFAULT_EXERCISES, ...customExercises.map((e) => normalizeExercise(e))],
     [customExercises]
   );
+
+  // Detectar ?importFicha=... na URL após login e carregamento remoto
+  useEffect(() => {
+    if (!user || !remoteLoaded || pendingImportHandledRef.current) return;
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('importFicha');
+    if (!code) return;
+
+    pendingImportHandledRef.current = true;
+    const timer = setTimeout(() => {
+      const decoded = decodeRoutineFromShare(code, allExercises);
+      window.history.replaceState({}, '', window.location.pathname);
+      if (decoded.ok) {
+        setRoutineShareModal({ mode: 'import-preview', initialImportData: decoded });
+      } else {
+        pushToast('Link inválido', decoded.error || 'Não foi possível ler a ficha.', 'rose');
+      }
+    }, 60);
+
+    return () => clearTimeout(timer);
+  }, [user, remoteLoaded, allExercises, pushToast]);
   const levelInfo = useMemo(() => getLevelInfo(xp), [xp]);
   const activeSplits = useMemo(() => routine?.splits || [], [routine]);
 
   const streakInfo = useMemo(
     () => calculateForgeStreak(history, cardioHistory, profile),
     [history, cardioHistory, profile]
+  );
+
+  const weeklyMuscleSummary = useMemo(
+    () => calculateWeeklyMuscleVolume(history, allExercises),
+    [history, allExercises]
   );
 
   const achievementsState = useMemo(
@@ -1400,6 +1512,95 @@ export default function App() {
     persistState({ profile: nextProfile });
   };
 
+  const toggleSoundEnabled = () => {
+    const nextSound = !soundEnabled;
+    const nextProfile = { ...profile, soundEnabled: nextSound };
+    setSoundEnabled(nextSound);
+    setProfile(nextProfile);
+    persistState({ profile: nextProfile });
+  };
+
+  const toggleKeepAwake = () => {
+    const nextProfile = {
+      ...profile,
+      keepScreenAwake: !(profile.keepScreenAwake ?? true)
+    };
+    setProfile(nextProfile);
+    persistState({ profile: nextProfile });
+  };
+
+  const toggleVibrateOnRest = () => {
+    const nextProfile = {
+      ...profile,
+      vibrateOnRestEnd: !(profile.vibrateOnRestEnd ?? true)
+    };
+    setProfile(nextProfile);
+    persistState({ profile: nextProfile });
+  };
+
+  const saveBodyLog = (entry) => {
+    const exists = bodyLogs.some((item) => item.id === entry.id);
+    const nextBodyLogs = (
+      exists
+        ? bodyLogs.map((item) => (item.id === entry.id ? entry : item))
+        : [entry, ...bodyLogs]
+    ).sort((a, b) => new Date(`${b.date}T12:00:00`) - new Date(`${a.date}T12:00:00`));
+
+    const latestWeight = Number(nextBodyLogs[0]?.peso) || Number(entry.peso) || profile.weightKg || 80;
+    const mlPerKg =
+      profile.goal === 'emagrecer' || (profile.weeklyGoal || 4) >= 4 ? 40 : 35;
+    const recalibratedWaterGoal = Math.round((latestWeight * mlPerKg) / 50) * 50;
+
+    const nextProfile = {
+      ...profile,
+      weightKg: latestWeight,
+      waterGoalMl: recalibratedWaterGoal
+    };
+
+    setBodyLogs(nextBodyLogs);
+    setProfile(nextProfile);
+    persistState({ bodyLogs: nextBodyLogs, profile: nextProfile });
+    pushToast(
+      'Peso registrado!',
+      `${latestWeight} kg • Meta de água recalibrada para ${recalibratedWaterGoal.toLocaleString('pt-BR')} ml`,
+      'cyan'
+    );
+  };
+
+  const deleteBodyLog = (id) => {
+    setConfirmModal({
+      title: 'Excluir registro corporal?',
+      message: 'Esta medição será removida do seu histórico.',
+      confirmLabel: 'Excluir',
+      danger: true,
+      onConfirm: () => {
+        const nextBodyLogs = bodyLogs.filter((b) => b.id !== id);
+        setBodyLogs(nextBodyLogs);
+        persistState({ bodyLogs: nextBodyLogs });
+        setConfirmModal(null);
+      }
+    });
+  };
+
+  const applyImportedRoutine = ({ routine: importedRoutine, customExercises: importedCustom = [] }) => {
+    const existingIds = new Set(customExercises.map((e) => e.id));
+    const newCustom = importedCustom.filter((e) => e?.id && !existingIds.has(e.id));
+    const mergedCustom = [...customExercises, ...newCustom];
+    const combinedPool = [...DEFAULT_EXERCISES, ...mergedCustom.map((e) => normalizeExercise(e))];
+    const normalizedRoutine = normalizeRoutine(importedRoutine, muscleTargets, combinedPool);
+
+    setCustomExercises(mergedCustom);
+    setRoutine(normalizedRoutine);
+    setRoutineShareModal(null);
+    setShowSettingsModal(false);
+
+    persistState({
+      customExercises: mergedCustom,
+      routine: normalizedRoutine
+    });
+    pushToast('Ficha importada!', 'A nova ficha já está pronta para treinar.', 'emerald');
+  };
+
   const handleCompleteOnboarding = ({ profile: nextProfile, routine: nextRoutine, openBuilder }) => {
     const normalizedRoutine = normalizeRoutine(nextRoutine, muscleTargets, allExercises);
     const nextTargets = { ...DEFAULT_TARGETS, ...muscleTargets };
@@ -1644,6 +1845,7 @@ export default function App() {
             xp={xp}
             streakInfo={streakInfo}
             achievementsState={achievementsState}
+            weeklyMuscleSummary={weeklyMuscleSummary}
             routine={routine}
             allExercises={allExercises}
             splitInsights={splitInsights}
@@ -1655,6 +1857,11 @@ export default function App() {
             onOpenFichaSettings={() => openSettingsTab('ficha')}
             onOpenStreakSettings={() => openSettingsTab('ofensiva')}
             onOpenConquistas={() => setActiveTab('trofeus')}
+            onOpenHeatMap={() => {
+              setHistorySection('evolucao');
+              setEvolutionSubTab('musculos');
+              setActiveTab('historico');
+            }}
           />
         )}
 
@@ -1663,11 +1870,19 @@ export default function App() {
             workout={activeWorkout}
             activeSplit={activeSplitObj}
             allExercises={allExercises}
+            history={history}
             elapsedSeconds={elapsedSeconds}
             prs={prs}
             lastExerciseLog={lastExerciseLog}
             exerciseNotes={exerciseNotes}
             profile={profile}
+            keepScreenAwake={profile.keepScreenAwake ?? true}
+            wakeLockActive={wakeLockActive}
+            vibrateOnRestEnd={profile.vibrateOnRestEnd ?? true}
+            soundEnabled={soundEnabled}
+            onToggleKeepAwake={toggleKeepAwake}
+            onToggleVibrate={toggleVibrateOnRest}
+            onToggleSound={toggleSoundEnabled}
             hasSessionRoutineDiff={hasSessionRoutineDiff}
             onSaveChangesToRoutine={saveActiveWorkoutChangesToRoutine}
             onOpenPicker={() => setPickerState({ mode: 'add' })}
@@ -1684,6 +1899,7 @@ export default function App() {
             onOpenEvolution={(exerciseId, exerciseName) =>
               setEvolutionModalTarget({ exerciseId, exerciseName })
             }
+            onOpenGuide={(ex) => setGuideExercise(ex)}
             onFinish={handleFinishClick}
             onCancel={cancelActiveWorkout}
           />
@@ -1694,11 +1910,20 @@ export default function App() {
             history={history}
             cardioHistory={cardioHistory}
             waterLogs={waterLogs}
+            bodyLogs={bodyLogs}
             allExercises={allExercises}
             prs={prs}
             exerciseNotes={exerciseNotes}
             muscleTargets={muscleTargets}
+            profile={profile}
+            levelInfo={levelInfo}
             weeklyVolumeGoalsEnabled={profile.weeklyVolumeGoalsEnabled ?? true}
+            section={historySection}
+            onSectionChange={setHistorySection}
+            evolutionTab={evolutionSubTab}
+            onEvolutionTabChange={setEvolutionSubTab}
+            onSaveBodyLog={saveBodyLog}
+            onDeleteBodyLog={deleteBodyLog}
             onToggleWeeklyGoals={handleToggleWeeklyGoals}
             onOpenWeeklyTargetsSettings={() => openSettingsTab('metas')}
             onRepeat={(w) => startWorkout(w.splitId, w.exercises, w.splitName)}
@@ -1751,7 +1976,7 @@ export default function App() {
             setRestSeconds(0);
           }}
           onToggleAuto={() => setAutoStartRest((v) => !v)}
-          onToggleSound={() => setSoundEnabled((v) => !v)}
+          onToggleSound={toggleSoundEnabled}
         />
       )}
 
@@ -1815,6 +2040,7 @@ export default function App() {
             }
           }}
           onCreateCustom={saveCustomExercise}
+          onOpenGuide={(ex) => setGuideExercise(ex)}
           onClose={() => setPickerState(null)}
         />
       )}
@@ -1883,8 +2109,19 @@ export default function App() {
           soundEnabled={soundEnabled}
           user={user}
           onCreateCustomExercise={saveCustomExercise}
+          onOpenGuide={(ex) => setGuideExercise(ex)}
+          onOpenShareRoutine={(draftRot) =>
+            setRoutineShareModal({ mode: 'export', routine: draftRot || routine })
+          }
+          onOpenImportRoutine={() => setRoutineShareModal({ mode: 'import-input' })}
+          onOpenBodyMetrics={() => {
+            setShowSettingsModal(false);
+            setHistorySection('evolucao');
+            setEvolutionSubTab('corpo');
+            setActiveTab('historico');
+          }}
           onToggleAutoRest={() => setAutoStartRest((v) => !v)}
-          onToggleSound={() => setSoundEnabled((v) => !v)}
+          onToggleSound={toggleSoundEnabled}
           onSave={saveAllSettings}
           onSignOut={handleSignOut}
           onClose={() => setShowSettingsModal(false)}
@@ -1915,6 +2152,23 @@ export default function App() {
           allExercises={allExercises}
           prs={prs}
           onClose={() => setEvolutionModalTarget(null)}
+        />
+      )}
+
+      <ExerciseGuideModal
+        exercise={guideExercise}
+        allExercises={allExercises}
+        onClose={() => setGuideExercise(null)}
+      />
+
+      {routineShareModal && (
+        <RoutineShareModal
+          mode={routineShareModal.mode}
+          routine={routineShareModal.routine || routine}
+          allExercises={allExercises}
+          initialImportData={routineShareModal.initialImportData || null}
+          onApplyImportedRoutine={applyImportedRoutine}
+          onClose={() => setRoutineShareModal(null)}
         />
       )}
 

@@ -310,3 +310,232 @@ export async function shareOrDownloadCard(cardData) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   return { method: 'downloaded' };
 }
+
+export async function renderMonthlyReportToBlob(report, levelInfo) {
+  const W = 1080;
+  const H = 1920;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#070709';
+  ctx.fillRect(0, 0, W, H);
+
+  const topGlow = ctx.createRadialGradient(W * 0.5, 220, 40, W * 0.5, 220, 620);
+  topGlow.addColorStop(0, 'rgba(249, 115, 22, 0.22)');
+  topGlow.addColorStop(0.55, 'rgba(234, 88, 12, 0.08)');
+  topGlow.addColorStop(1, 'rgba(7, 7, 9, 0)');
+  ctx.fillStyle = topGlow;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.025)';
+  ctx.lineWidth = 2;
+  for (let i = -H; i < W + H; i += 44) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i - H * 0.35, H);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  drawRoundedRect(ctx, 64, 84, W - 128, H - 168, 52);
+  ctx.fillStyle = 'rgba(15, 17, 21, 0.94)';
+  ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.stroke();
+
+  const barGrad = ctx.createLinearGradient(120, 0, W - 120, 0);
+  barGrad.addColorStop(0, 'rgba(249, 115, 22, 0)');
+  barGrad.addColorStop(0.5, '#f97316');
+  barGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+  ctx.fillStyle = barGrad;
+  ctx.fillRect(140, 84, W - 280, 6);
+
+  const logoImg = await loadImage('/icon-192.png');
+  const logoX = 124;
+  const logoY = 152;
+  const logoSize = 112;
+
+  drawRoundedRect(ctx, logoX, logoY, logoSize, logoSize, 28);
+  ctx.fillStyle = '#161920';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(249, 115, 22, 0.45)';
+  ctx.stroke();
+
+  if (logoImg) {
+    ctx.save();
+    drawRoundedRect(ctx, logoX + 6, logoY + 6, logoSize - 12, logoSize - 12, 22);
+    ctx.clip();
+    ctx.drawImage(logoImg, logoX + 6, logoY + 6, logoSize - 12, logoSize - 12);
+    ctx.restore();
+  }
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 54px system-ui, -apple-system, Segoe UI, sans-serif';
+  ctx.fillText('FORJA', 260, 206);
+
+  ctx.fillStyle = '#fb923c';
+  ctx.font = '700 25px system-ui, -apple-system, Segoe UI, sans-serif';
+  ctx.fillText('RELATÓRIO MENSAL', 262, 246);
+
+  const rankTitle = levelInfo?.rank?.title || 'Ferro I';
+  const levelText = `NV. ${levelInfo?.level || 1} • ${rankTitle.toUpperCase()}`;
+  ctx.font = '800 26px system-ui, -apple-system, Segoe UI, sans-serif';
+  const badgeW = Math.min(390, ctx.measureText(levelText).width + 56);
+  const badgeX = W - 124 - badgeW;
+  drawRoundedRect(ctx, badgeX, 174, badgeW, 64, 32);
+  ctx.fillStyle = 'rgba(249, 115, 22, 0.14)';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(249, 115, 22, 0.5)';
+  ctx.stroke();
+  ctx.fillStyle = '#fb923c';
+  ctx.textAlign = 'center';
+  ctx.fillText(levelText, badgeX + badgeW / 2, 215);
+  ctx.textAlign = 'left';
+
+  ctx.fillStyle = '#a1a1aa';
+  ctx.font = '700 28px system-ui, -apple-system, Segoe UI, sans-serif';
+  ctx.fillText('RESUMO DO MÊS', 124, 355);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 68px system-ui, -apple-system, Segoe UI, sans-serif';
+  ctx.fillText(String(report.monthLabel || '').toUpperCase(), 124, 435);
+
+  // Destaque Tonelagem Total
+  const heroBoxY = 490;
+  drawRoundedRect(ctx, 124, heroBoxY, W - 248, 240, 36);
+  const heroGrad = ctx.createLinearGradient(124, heroBoxY, W - 124, heroBoxY + 240);
+  heroGrad.addColorStop(0, 'rgba(249, 115, 22, 0.18)');
+  heroGrad.addColorStop(1, 'rgba(22, 25, 32, 0.96)');
+  ctx.fillStyle = heroGrad;
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(249, 115, 22, 0.38)';
+  ctx.stroke();
+
+  ctx.fillStyle = '#fb923c';
+  ctx.font = '800 25px system-ui, -apple-system, Segoe UI, sans-serif';
+  ctx.fillText('TONELAGEM TOTAL LEVANTADA', 168, heroBoxY + 66);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 102px system-ui, -apple-system, Segoe UI, sans-serif';
+  ctx.fillText(report.formattedTonnage || '0 kg', 168, heroBoxY + 182);
+
+  // Grid 2x3 de métricas do mês
+  const gridY = heroBoxY + 280;
+  const colW = (W - 248 - 28) / 2;
+  const boxH = 195;
+  const metrics = [
+    {
+      label: 'TREINOS & TEMPO',
+      value: `${report.totalWorkouts}x • ${report.formattedHours}`,
+      color: '#ffffff'
+    },
+    {
+      label: 'DIAS ATIVOS / SEQ.',
+      value: `${report.activeDaysCount}d • ${report.bestStreakInMonth}d seq`,
+      color: '#fb923c'
+    },
+    {
+      label: 'MÚSCULO TOP',
+      value: report.topMuscle ? `${report.topMuscle.name} (${report.topMuscle.sets}s)` : '—',
+      color: '#fdba74'
+    },
+    {
+      label: 'PRs NO MÊS',
+      value: `${report.prsCount || 0} recordes`,
+      color: '#facc15'
+    },
+    {
+      label: 'ÁGUA REGISTRADA',
+      value: `${(report.totalWaterLiters || 0).toLocaleString('pt-BR')} L`,
+      color: '#38bdf8'
+    },
+    {
+      label: 'CARDIO TOTAL',
+      value: `${report.totalCardioMin || 0} min`,
+      color: '#fb7185'
+    }
+  ];
+
+  metrics.forEach((m, i) => {
+    const col = i % 2;
+    const row = Math.floor(i / 2);
+    const bx = 124 + col * (colW + 28);
+    const by = gridY + row * (boxH + 24);
+
+    drawRoundedRect(ctx, bx, by, colW, boxH, 30);
+    ctx.fillStyle = '#161920';
+    ctx.fill();
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.stroke();
+
+    ctx.fillStyle = '#a1a1aa';
+    ctx.font = '700 22px system-ui, -apple-system, Segoe UI, sans-serif';
+    ctx.fillText(m.label, bx + 32, by + 58);
+
+    ctx.fillStyle = m.color;
+    ctx.font = '900 42px system-ui, -apple-system, Segoe UI, sans-serif';
+    ctx.fillText(m.value, bx + 32, by + 136);
+  });
+
+  // Rodapé
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(124, H - 205);
+  ctx.lineTo(W - 124, H - 205);
+  ctx.stroke();
+
+  ctx.fillStyle = '#71717a';
+  ctx.font = '800 26px system-ui, -apple-system, Segoe UI, sans-serif';
+  ctx.fillText('FORJADO NO FERRO', 124, H - 140);
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#f97316';
+  ctx.fillText('FORJA APP', W - 124, H - 140);
+  ctx.textAlign = 'left';
+
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), 'image/png');
+  });
+}
+
+export async function shareOrDownloadMonthlyReport(report, levelInfo) {
+  const blob = await renderMonthlyReportToBlob(report, levelInfo);
+  if (!blob) throw new Error('Falha ao gerar relatório PNG.');
+
+  const fileName = `forja-relatorio-${report.monthKey || 'mes'}.png`;
+  const file = new File([blob], fileName, { type: 'image/png' });
+
+  if (typeof navigator !== 'undefined' && navigator.share && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({
+        title: `Relatório da Forja — ${report.monthLabel}`,
+        text: `${report.monthLabel}: ${report.totalWorkouts} treinos e ${report.formattedTonnage} levantados na FORJA!`,
+        files: [file]
+      });
+      return { method: 'shared' };
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        return { method: 'cancelled' };
+      }
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return { method: 'downloaded' };
+}
